@@ -35,6 +35,37 @@ pub mod cmd {
     pub const ALLOC_DAQ: u8 = 0xD5;
     pub const ALLOC_ODT: u8 = 0xD4;
     pub const ALLOC_ODT_ENTRY: u8 = 0xD3;
+    pub const SET_REQUEST: u8 = 0xF9;
+    pub const GET_SEED: u8 = 0xF8;
+    pub const UNLOCK: u8 = 0xF7;
+    pub const TRANSPORT_LAYER_CMD: u8 = 0xF2;
+    pub const USER_CMD: u8 = 0xF1;
+    pub const DOWNLOAD_MAX: u8 = 0xEE;
+    pub const MODIFY_BITS: u8 = 0xEC;
+    pub const SET_CAL_PAGE: u8 = 0xEB;
+    pub const GET_CAL_PAGE: u8 = 0xEA;
+    pub const GET_PAG_PROCESSOR_INFO: u8 = 0xE9;
+    pub const GET_SEGMENT_INFO: u8 = 0xE8;
+    pub const GET_PAGE_INFO: u8 = 0xE7;
+    pub const SET_SEGMENT_MODE: u8 = 0xE6;
+    pub const GET_SEGMENT_MODE: u8 = 0xE5;
+    pub const COPY_CAL_PAGE: u8 = 0xE4;
+    pub const READ_DAQ: u8 = 0xDB;
+    pub const GET_DAQ_LIST_MODE: u8 = 0xDF;
+    pub const GET_DAQ_LIST_INFO: u8 = 0xD8;
+    pub const PROGRAM_START: u8 = 0xD2;
+    pub const PROGRAM_CLEAR: u8 = 0xD1;
+    pub const PROGRAM: u8 = 0xD0;
+    pub const PROGRAM_RESET: u8 = 0xCF;
+    pub const GET_PGM_PROCESSOR_INFO: u8 = 0xCE;
+    pub const GET_SECTOR_INFO: u8 = 0xCD;
+    pub const PROGRAM_PREPARE: u8 = 0xCC;
+    pub const PROGRAM_FORMAT: u8 = 0xCB;
+    pub const PROGRAM_NEXT: u8 = 0xCA;
+    pub const PROGRAM_MAX: u8 = 0xC9;
+    pub const PROGRAM_VERIFY: u8 = 0xC8;
+    pub const WRITE_DAQ_MULTIPLE: u8 = 0xC7;
+    pub const TIME_CORRELATION_PROPERTIES: u8 = 0xC6;
 
     /// Packet identifiers slave -> master.
     pub const PID_RES: u8 = 0xFF;
@@ -528,6 +559,139 @@ impl XcpMaster {
         let r = self.command(&[cmd::GET_DAQ_CLOCK])?;
         Self::expect_len(cmd::GET_DAQ_CLOCK, &r, 8)?;
         Ok(self.get_u32(&r[4..8]))
+    }
+
+    /// SET_REQUEST. `mode` bits 0..2 are the store/clear requests.
+    pub fn set_request(&mut self, mode: u8, session_id: u16) -> Result<()> {
+        let id = self.put_u16(session_id);
+        self.command(&[cmd::SET_REQUEST, mode, id[0], id[1]]).map(|_| ())
+    }
+
+    /// GET_SEED. Returns the seed bytes. An empty seed means the resource is not protected.
+    pub fn get_seed(&mut self, mode: u8, resource: u8) -> Result<Vec<u8>> {
+        let r = self.command(&[cmd::GET_SEED, mode, resource])?;
+        Self::expect_len(cmd::GET_SEED, &r, 2)?;
+        let n = r[1] as usize;
+        if r.len() >= 2 + n {
+            Ok(r[2..2 + n].to_vec())
+        } else {
+            self.upload(n)
+        }
+    }
+
+    /// UNLOCK. Returns the protection status byte.
+    pub fn unlock(&mut self, key: &[u8]) -> Result<u8> {
+        let mut p = Vec::with_capacity(2 + key.len());
+        p.push(cmd::UNLOCK);
+        p.push(key.len() as u8);
+        p.extend_from_slice(key);
+        let r = self.command(&p)?;
+        Self::expect_len(cmd::UNLOCK, &r, 2)?;
+        Ok(r[1])
+    }
+
+    pub fn transport_layer_cmd(&mut self, sub: &[u8]) -> Result<Vec<u8>> {
+        let mut p = vec![cmd::TRANSPORT_LAYER_CMD];
+        p.extend_from_slice(sub);
+        self.command(&p)
+    }
+
+    pub fn user_cmd(&mut self, sub: &[u8]) -> Result<Vec<u8>> {
+        let mut p = vec![cmd::USER_CMD];
+        p.extend_from_slice(sub);
+        self.command(&p)
+    }
+
+    pub fn download_next(&mut self, data: &[u8]) -> Result<()> {
+        let mut p = vec![cmd::DOWNLOAD_NEXT, data.len() as u8];
+        p.extend_from_slice(data);
+        self.command(&p).map(|_| ())
+    }
+
+    pub fn download_max(&mut self, data: &[u8]) -> Result<()> {
+        let mut p = vec![cmd::DOWNLOAD_MAX];
+        p.extend_from_slice(data);
+        self.command(&p).map(|_| ())
+    }
+
+    /// MODIFY_BITS at the current MTA. `shift` is 0..31.
+    pub fn modify_bits(&mut self, shift: u8, and_mask: u16, xor_mask: u16) -> Result<()> {
+        let a = self.put_u16(and_mask);
+        let x = self.put_u16(xor_mask);
+        self.command(&[cmd::MODIFY_BITS, shift, a[0], a[1], x[0], x[1]]).map(|_| ())
+    }
+
+    /// GET_PAG_PROCESSOR_INFO: (max segments, properties).
+    pub fn get_pag_processor_info(&mut self) -> Result<(u8, u8)> {
+        let r = self.command(&[cmd::GET_PAG_PROCESSOR_INFO])?;
+        Self::expect_len(cmd::GET_PAG_PROCESSOR_INFO, &r, 3)?;
+        Ok((r[1], r[2]))
+    }
+
+    pub fn get_segment_info(&mut self, mode: u8, segment: u8) -> Result<Vec<u8>> {
+        let r = self.command(&[cmd::GET_SEGMENT_INFO, mode, segment, 0, 0, 0])?;
+        Self::expect_len(cmd::GET_SEGMENT_INFO, &r, 8)?;
+        Ok(r)
+    }
+
+    pub fn get_page_info(&mut self, segment: u8, page: u8) -> Result<(u8, u8)> {
+        let r = self.command(&[cmd::GET_PAGE_INFO, 0, segment, page])?;
+        Self::expect_len(cmd::GET_PAGE_INFO, &r, 3)?;
+        Ok((r[1], r[2]))
+    }
+
+    pub fn set_segment_mode(&mut self, mode: u8, segment: u8) -> Result<()> {
+        self.command(&[cmd::SET_SEGMENT_MODE, mode, segment]).map(|_| ())
+    }
+
+    pub fn get_segment_mode(&mut self, segment: u8) -> Result<u8> {
+        let r = self.command(&[cmd::GET_SEGMENT_MODE, 0, segment])?;
+        Self::expect_len(cmd::GET_SEGMENT_MODE, &r, 2)?;
+        Ok(r[1])
+    }
+
+    pub fn copy_cal_page(&mut self, src_seg: u8, src_page: u8, dst_seg: u8, dst_page: u8) -> Result<()> {
+        self.command(&[cmd::COPY_CAL_PAGE, src_seg, src_page, dst_seg, dst_page]).map(|_| ())
+    }
+
+    pub fn clear_daq_list(&mut self, daq: u16) -> Result<()> {
+        let d = self.put_u16(daq);
+        self.command(&[cmd::CLEAR_DAQ_LIST, 0, d[0], d[1]]).map(|_| ())
+    }
+
+    /// READ_DAQ at the current DAQ pointer. Returns (bit offset, size, extension, address).
+    pub fn read_daq(&mut self) -> Result<(u8, u8, u8, u32)> {
+        let r = self.command(&[cmd::READ_DAQ])?;
+        Self::expect_len(cmd::READ_DAQ, &r, 8)?;
+        Ok((r[1], r[2], r[3], self.get_u32(&r[4..8])))
+    }
+
+    pub fn get_daq_list_info(&mut self, daq: u16) -> Result<Vec<u8>> {
+        let d = self.put_u16(daq);
+        self.command(&[cmd::GET_DAQ_LIST_INFO, 0, d[0], d[1]])
+    }
+
+    /// PROGRAM_START through PROGRAM_VERIFY. This slave does not offer PGM.
+    pub fn program_command(&mut self, command: u8, payload: &[u8]) -> Result<Vec<u8>> {
+        let mut p = vec![command];
+        p.extend_from_slice(payload);
+        self.command(&p)
+    }
+
+    pub fn write_daq_multiple(&mut self, entries: &[(u8, u8, u8, u32)]) -> Result<()> {
+        let mut p = vec![cmd::WRITE_DAQ_MULTIPLE, entries.len() as u8];
+        for &(bit, size, ext, addr) in entries {
+            let a = self.put_u32(addr);
+            p.extend_from_slice(&[bit, size, ext, a[0], a[1], a[2], a[3]]);
+        }
+        self.command(&p).map(|_| ())
+    }
+
+    /// TIME_CORRELATION_PROPERTIES. Returns the raw positive response.
+    pub fn time_correlation_properties(&mut self) -> Result<Vec<u8>> {
+        let r = self.command(&[cmd::TIME_CORRELATION_PROPERTIES])?;
+        Self::expect_len(cmd::TIME_CORRELATION_PROPERTIES, &r, 8)?;
+        Ok(r)
     }
 }
 

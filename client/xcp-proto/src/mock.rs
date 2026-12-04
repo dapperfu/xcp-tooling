@@ -402,6 +402,59 @@ impl MockSlave {
             | cmd::SET_DAQ_LIST_MODE
             | cmd::START_STOP_DAQ_LIST
             | cmd::START_STOP_SYNCH => Self::err(0x21),
+            other => self.standard_stub(other, c),
+        }
+    }
+
+    /// Commands outside the XCPlite-style subset. Responses match the C slave.
+    fn standard_stub(&mut self, command: u8, c: &[u8]) -> Vec<u8> {
+        let ok = |rest: &[u8]| {
+            let mut r = vec![0xFF];
+            r.extend_from_slice(rest);
+            r
+        };
+        match command {
+            cmd::SET_REQUEST => ok(&[]),
+            cmd::GET_SEED => ok(&[0]),
+            cmd::UNLOCK => ok(&[0]),
+            cmd::TRANSPORT_LAYER_CMD | cmd::USER_CMD => Self::err(0x22),
+            cmd::DOWNLOAD_NEXT | cmd::DOWNLOAD_MAX => Self::err(0x29),
+            cmd::MODIFY_BITS => ok(&[]),
+            cmd::GET_PAG_PROCESSOR_INFO => ok(&[1, 0]),
+            cmd::GET_SEGMENT_INFO => {
+                if c.get(2).copied().unwrap_or(0) != 0 || c.get(1).copied().unwrap_or(0) > 2 {
+                    return Self::err(0x22);
+                }
+                let mut r = vec![0xFF, 0, 0, 0, 0, 0, 0, 0];
+                if c.get(1).copied() == Some(0) {
+                    r[2] = 1;
+                }
+                r
+            }
+            cmd::GET_PAGE_INFO => {
+                if c.get(2).copied().unwrap_or(1) != 0 || c.get(3).copied().unwrap_or(1) != 0 {
+                    Self::err(0x26)
+                } else {
+                    ok(&[0, 0])
+                }
+            }
+            cmd::SET_SEGMENT_MODE => {
+                if c.get(1).copied().unwrap_or(1) != 0 || c.get(2).copied().unwrap_or(1) != 0 {
+                    Self::err(0x27)
+                } else {
+                    ok(&[])
+                }
+            }
+            cmd::GET_SEGMENT_MODE => {
+                if c.get(2).copied().unwrap_or(1) != 0 { Self::err(0x22) } else { ok(&[0]) }
+            }
+            cmd::COPY_CAL_PAGE => ok(&[]),
+            cmd::CLEAR_DAQ_LIST => ok(&[]),
+            cmd::READ_DAQ => Self::err(0x29),
+            cmd::GET_DAQ_LIST_INFO => Self::err(0x22),
+            cmd::WRITE_DAQ_MULTIPLE => Self::err(0x2A),
+            cmd::TIME_CORRELATION_PROPERTIES => ok(&[0x01, 0x01, 0, 0, 0, 0, 0]),
+            0xC8..=0xD2 => Self::err(0x33),
             _ => Self::err(0x20),
         }
     }
@@ -684,4 +737,50 @@ pub fn demo_a2l() -> String {
         axis = ADDR_AXIS,
         map = ADDR_MAP,
     )
+}
+
+#[cfg(test)]
+mod standard_cmd_tests {
+    use super::*;
+
+    #[test]
+    fn every_standard_command_is_recognized() {
+        let mut slave = MockSlave::new(MockConfig::default());
+        assert_eq!(slave.handle(&[cmd::CONNECT, 0])[0], 0xFF);
+        let known = [
+            cmd::SET_REQUEST,
+            cmd::GET_SEED,
+            cmd::UNLOCK,
+            cmd::TRANSPORT_LAYER_CMD,
+            cmd::USER_CMD,
+            cmd::DOWNLOAD_NEXT,
+            cmd::DOWNLOAD_MAX,
+            cmd::MODIFY_BITS,
+            cmd::GET_PAG_PROCESSOR_INFO,
+            cmd::GET_SEGMENT_INFO,
+            cmd::GET_PAGE_INFO,
+            cmd::SET_SEGMENT_MODE,
+            cmd::GET_SEGMENT_MODE,
+            cmd::COPY_CAL_PAGE,
+            cmd::CLEAR_DAQ_LIST,
+            cmd::READ_DAQ,
+            cmd::GET_DAQ_LIST_INFO,
+            cmd::PROGRAM_START,
+            cmd::PROGRAM_VERIFY,
+            cmd::WRITE_DAQ_MULTIPLE,
+            cmd::TIME_CORRELATION_PROPERTIES,
+        ];
+        for command in known {
+            let r = slave.handle(&[command, 0, 0, 0, 0, 0, 0, 0]);
+            assert!(r.len() >= 2 || r == [0xFF], "{command:#04x} -> {r:?}");
+            if r[0] == cmd::PID_ERR {
+                assert_ne!(r[1], 0x20, "{command:#04x} must not be ERR_CMD_UNKNOWN");
+            }
+        }
+        assert_eq!(slave.handle(&[0xC5])[1], 0x20);
+        let pages = slave.handle(&[cmd::GET_PAG_PROCESSOR_INFO]);
+        assert_eq!(&pages[..3], &[0xFF, 1, 0]);
+        let pgm = slave.handle(&[cmd::PROGRAM_START]);
+        assert_eq!(&pgm[..2], &[cmd::PID_ERR, 0x33]);
+    }
 }
