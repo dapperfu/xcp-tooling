@@ -1,0 +1,24 @@
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.pdf
+*.dvi
+*.ps
+*.eps
+*.figlist
+*.makefile
+*.auxlock
+
+# Keep the protocol references that happen to be PDF.
+!reference/*.pdf
+
+# Build trees
+server/build/
+client/target/
