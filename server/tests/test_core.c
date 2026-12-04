@@ -152,6 +152,27 @@ int main(void)
     assert(xcp_symbol_count() >= 2);
     assert(xcp_event_by_name("10ms") == 0);
     assert(&test_counter != 0 && &test_gain != 0);
+    /* Standard commands outside the original calibration/DAQ subset. */
+    r = CMD(0xF9, 0x01, 0, 0); assert(r[0] == 0xFF);
+    r = CMD(0xFD); assert(r[1] & 0x01);
+    r = CMD(0xF8, 0, 0x01); assert(r[0] == 0xFF && r[1] == 0);
+    r = CMD(0xF7, 0); assert(r[0] == 0xFF && r[1] == 0);
+    r = CMD(0xF2, 0); assert(r[0] == 0xFE && r[1] == 0x22);
+    r = CMD(0xF1, 0); assert(r[0] == 0xFE && r[1] == 0x22);
+    r = CMD(0xEF, 0); assert(r[0] == 0xFE && r[1] == 0x29);
+    r = CMD(0xEE); assert(r[0] == 0xFE && r[1] == 0x29);
+    r = CMD(0xE9); assert(r[0] == 0xFF && r[1] == 1);
+    r = CMD(0xE8, 0, 0, 0, 0, 0); assert(r[0] == 0xFF && r[2] == 1);
+    r = CMD(0xE7, 0, 0, 0); assert(r[0] == 0xFF);
+    r = CMD(0xE6, 0, 0); assert(r[0] == 0xFF);
+    r = CMD(0xE5, 0, 0); assert(r[0] == 0xFF && r[1] == 0);
+    r = CMD(0xE4, 0, 0, 0, 0); assert(r[0] == 0xFF);
+    r = CMD(0xD8, 0, 0); assert(r[0] == 0xFE && r[1] == 0x22);
+    r = CMD(0xD2); assert(r[0] == 0xFE && r[1] == 0x33);
+    r = CMD(0xC8); assert(r[0] == 0xFE && r[1] == 0x33);
+    r = CMD(0xC6); assert(r[0] == 0xFF && r[1] == 0x01 && r[2] == 0x01);
+    r = CMD(0xC5); assert(r[0] == 0xFE && r[1] == 0x20);
+
     puts("test_core: OK");
     return 0;
 }

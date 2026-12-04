@@ -48,6 +48,30 @@
 #define CC_ALLOC_DAQ               0xD5
 #define CC_ALLOC_ODT               0xD4
 #define CC_ALLOC_ODT_ENTRY         0xD3
+/* The rest of the standard command set (ASAM MCD-1 XCP, same numbers as
+ * pyxcp's Command enum). These are recognized even when this slave does not
+ * offer the resource, so a master can tell "not available" from "unknown". */
+#define CC_SET_REQUEST             0xF9
+#define CC_GET_SEED                0xF8
+#define CC_UNLOCK                  0xF7
+#define CC_TRANSPORT_LAYER_CMD     0xF2
+#define CC_USER_CMD                0xF1
+#define CC_DOWNLOAD_NEXT           0xEF
+#define CC_DOWNLOAD_MAX            0xEE
+#define CC_MODIFY_BITS             0xEC
+#define CC_GET_PAG_PROCESSOR_INFO  0xE9
+#define CC_GET_SEGMENT_INFO        0xE8
+#define CC_GET_PAGE_INFO           0xE7
+#define CC_SET_SEGMENT_MODE        0xE6
+#define CC_GET_SEGMENT_MODE        0xE5
+#define CC_COPY_CAL_PAGE           0xE4
+#define CC_CLEAR_DAQ_LIST          0xE3
+#define CC_READ_DAQ                0xDB
+#define CC_GET_DAQ_LIST_INFO       0xD8
+#define CC_PROGRAM_START           0xD2
+#define CC_PROGRAM_VERIFY          0xC8
+#define CC_WRITE_DAQ_MULTIPLE      0xC7
+#define CC_TIME_CORRELATION_PROPERTIES 0xC6
 
 #define PID_RES 0xFF
 #define PID_ERR 0xFE
@@ -62,6 +86,8 @@
 #define ERR_SEQUENCE         0x29
 #define ERR_DAQ_CONFIG       0x2A
 #define ERR_MEMORY_OVERFLOW  0x30
+#define ERR_PAGE_NOT_VALID   0x26
+#define ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE 0x33
 
 /* DAQ list mode bits (SET/GET_DAQ_LIST_MODE) */
 #define DAQ_MODE_SELECTED   0x01
@@ -116,6 +142,7 @@ static struct {
     uint8_t n_events;
 
     uint8_t connected;
+    uint8_t session;        /* SET_REQUEST bits reported by GET_STATUS */
     uint8_t running;        /* number of running DAQ lists */
     uint8_t *mta;
 
@@ -326,7 +353,7 @@ void xcp_command(const uint8_t *c, uint16_t len)
         break;
 
     case CC_GET_STATUS:
-        r[1] = x.running ? 0x40 : 0x00; /* session status: DAQ_RUNNING */
+        r[1] = (uint8_t)((x.running ? 0x40 : 0x00) | x.session);
         r[2] = 0;                       /* nothing protected */
         r[3] = 0;
         put16(r + 4, 0);
@@ -677,7 +704,183 @@ void xcp_command(const uint8_t *c, uint16_t len)
         break;
     }
 
+    case CC_SET_REQUEST:
+        /* Mode bits 0..2 are the store/clear requests. DAQ_RUNNING stays owned by the slave. */
+        NEED(4);
+        x.session = (uint8_t)(c[1] & 0x07);
+        break;
+
+    case CC_GET_SEED:
+        /* No resource is protected, so the seed length is 0. */
+        NEED(3);
+        r[1] = 0;
+        rl = 2;
+        break;
+
+    case CC_UNLOCK:
+        /* Nothing is locked. Protection status remains 0. */
+        NEED(2);
+        r[1] = 0;
+        rl = 2;
+        break;
+
+    case CC_TRANSPORT_LAYER_CMD:
+    case CC_USER_CMD:
+        /* No transport sub-commands and no user commands are defined. */
+        FAIL(ERR_OUT_OF_RANGE);
+
+    case CC_DOWNLOAD_NEXT:
+    case CC_DOWNLOAD_MAX:
+        /* Block transfer mode is not advertised in GET_COMM_MODE_INFO. */
+        FAIL(ERR_SEQUENCE);
+
+    case CC_MODIFY_BITS: {
+        uint32_t v, ma, mx;
+        uint8_t s;
+        NEED(6);
+        s = c[1];
+        if (s > 31)
+            FAIL(ERR_OUT_OF_RANGE);
+        if (!XCP_READ_ALLOWED(x.mta, 4) || !XCP_WRITE_ALLOWED(x.mta, 4))
+            FAIL(ERR_ACCESS_DENIED);
+        ma = get16(c + 2);
+        mx = get16(c + 4);
+        v = (uint32_t)x.mta[0] | ((uint32_t)x.mta[1] << 8) | ((uint32_t)x.mta[2] << 16) | ((uint32_t)x.mta[3] << 24);
+        v = (v & ~(((uint32_t)ma) << s)) ^ (((uint32_t)mx) << s);
+        x.mta[0] = (uint8_t)v;
+        x.mta[1] = (uint8_t)(v >> 8);
+        x.mta[2] = (uint8_t)(v >> 16);
+        x.mta[3] = (uint8_t)(v >> 24);
+        break;
+    }
+
+    case CC_GET_PAG_PROCESSOR_INFO:
+        /* One segment, no freeze. */
+        r[1] = 1;
+        r[2] = 0;
+        rl = 3;
+        break;
+
+    case CC_GET_SEGMENT_INFO:
+        NEED(3);
+        if (c[2] != 0)
+            FAIL(ERR_OUT_OF_RANGE);
+        memset(r + 1, 0, 7);
+        if (c[1] == 0)
+            r[2] = 1;                   /* MAX_PAGES */
+        else if (c[1] > 2)
+            FAIL(ERR_OUT_OF_RANGE);
+        rl = 8;
+        break;
+
+    case CC_GET_PAGE_INFO:
+        NEED(4);
+        if (c[2] != 0 || c[3] != 0)
+            FAIL(ERR_PAGE_NOT_VALID);
+        r[1] = 0;
+        r[2] = 0;
+        rl = 3;
+        break;
+
+    case CC_SET_SEGMENT_MODE:
+        NEED(3);
+        if (c[1] != 0 || c[2] != 0)
+            FAIL(ERR_MODE_NOT_VALID);
+        break;
+
+    case CC_GET_SEGMENT_MODE:
+        NEED(3);
+        if (c[2] != 0)
+            FAIL(ERR_OUT_OF_RANGE);
+        r[1] = 0;
+        rl = 2;
+        break;
+
+    case CC_COPY_CAL_PAGE:
+        NEED(5);
+        if (c[1] != 0 || c[3] != 0)
+            FAIL(ERR_OUT_OF_RANGE);
+        if (c[2] != 0 || c[4] != 0)
+            FAIL(ERR_PAGE_NOT_VALID);
+        break;
+
+    case CC_CLEAR_DAQ_LIST: {
+        uint16_t d, i;
+        daq_t *dq;
+        NEED(4);
+        d = get16(c + 2);
+        if (d >= x.n_daq)
+            FAIL(ERR_OUT_OF_RANGE);
+        dq = &x.daq[d];
+        daq_stop(dq);
+        dq->mode = 0;
+        for (i = 0; i < dq->n_odt; i++) {
+            odt_t *o = &x.odt[dq->first_odt + i];
+            uint16_t e;
+            for (e = 0; e < o->n_entries; e++) {
+                x.entry[o->first_entry + e].ptr = 0;
+                x.entry[o->first_entry + e].size = 0;
+            }
+        }
+        break;
+    }
+
+    case CC_READ_DAQ:
+        if (x.wr_entry >= x.wr_end)
+            FAIL(ERR_SEQUENCE);
+        r[1] = 0xFF;
+        r[2] = x.entry[x.wr_entry].size;
+        r[3] = 0;
+        put32(r + 4, (uint32_t)(uintptr_t)x.entry[x.wr_entry].ptr);
+        x.wr_entry++;
+        rl = 8;
+        break;
+
+    case CC_GET_DAQ_LIST_INFO:
+        /* Dynamic DAQ only: there are no predefined lists. */
+        FAIL(ERR_OUT_OF_RANGE);
+
+    case CC_WRITE_DAQ_MULTIPLE: {
+        uint8_t n, i;
+        NEED(2);
+        n = c[1];
+        if (n == 0 || (uint16_t)(2 + (uint16_t)n * 7) > len)
+            FAIL(ERR_OUT_OF_RANGE);
+        for (i = 0; i < n; i++) {
+            const uint8_t *e = c + 2 + (uint16_t)i * 7;
+            uint8_t *p;
+            if (x.wr_entry >= x.wr_end)
+                FAIL(ERR_SEQUENCE);
+            if (x.running)
+                FAIL(ERR_DAQ_CONFIG);
+#if MAX_ENTRY_SIZE < 255
+            if (e[1] > MAX_ENTRY_SIZE)
+                FAIL(ERR_OUT_OF_RANGE);
+#endif
+            p = XCP_ADDR_TO_PTR(get32(e + 3), e[2]);
+            if (!XCP_READ_ALLOWED(p, e[1]))
+                FAIL(ERR_ACCESS_DENIED);
+            x.entry[x.wr_entry].ptr = p;
+            x.entry[x.wr_entry].size = e[1];
+            x.wr_entry++;
+        }
+        break;
+    }
+
+    case CC_TIME_CORRELATION_PROPERTIES:
+        /* One free-running slave clock. No grandmaster, no sync. */
+        memset(r + 1, 0, 7);
+        r[1] = 0x01;
+        r[2] = 0x01;
+        rl = 8;
+        break;
+
     default:
+        /* PROGRAM_START (0xD2) through PROGRAM_VERIFY (0xC8): the PGM
+         * resource is not set in CONNECT, so these are unavailable rather
+         * than unknown. */
+        if (c[0] <= CC_PROGRAM_START && c[0] >= CC_PROGRAM_VERIFY)
+            FAIL(ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE);
         FAIL(ERR_CMD_UNKNOWN);
     }
 

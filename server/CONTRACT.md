@@ -25,7 +25,18 @@ Commands
   FREE_DAQ, ALLOC_DAQ, ALLOC_ODT, ALLOC_ODT_ENTRY, SET_DAQ_PTR, WRITE_DAQ, SET_DAQ_LIST_MODE,
   GET_DAQ_LIST_MODE, START_STOP_DAQ_LIST, START_STOP_SYNCH, GET_DAQ_CLOCK, GET_DAQ_PROCESSOR_INFO,
   GET_DAQ_RESOLUTION_INFO, GET_DAQ_EVENT_INFO (name via UPLOAD).
-- Anything else answers `ERR_CMD_UNKNOWN` (0x20). No seed & key, no STIM, no PGM.
+- The standard command set from SET_REQUEST (0xF9) down through TIME_CORRELATION_PROPERTIES (0xC6)
+  is recognized. Numbers match pyxcp's public `Command` enum.
+  - No resource is protected: GET_SEED returns length 0, UNLOCK returns protection status 0.
+  - TRANSPORT_LAYER_CMD and USER_CMD return ERR_OUT_OF_RANGE. Block download
+    (DOWNLOAD_NEXT, DOWNLOAD_MAX) returns ERR_SEQUENCE because block mode is not offered.
+  - One calibration segment and one page. GET_DAQ_LIST_INFO returns ERR_OUT_OF_RANGE
+    (dynamic DAQ only, no predefined lists).
+  - PROGRAM_START (0xD2) through PROGRAM_VERIFY (0xC8) return
+    ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE (0x33). The PGM bit is clear in CONNECT.
+  - WRITE_DAQ_MULTIPLE repeats WRITE_DAQ elements (bit offset, size, extension, address).
+  - TIME_CORRELATION_PROPERTIES returns one free-running slave clock.
+  - Anything below 0xC6 answers `ERR_CMD_UNKNOWN` (0x20). No STIM.
 - UPLOAD carries at most MAX_CTO-1 bytes, DOWNLOAD MAX_CTO-2, SHORT_DOWNLOAD MAX_CTO-8.
 
 DAQ
