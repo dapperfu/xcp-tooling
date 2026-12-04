@@ -1,0 +1,472 @@
+//! egui XCP master: connect, plot measurements, edit calibrations, watch DAQ.
+
+use eframe::egui;
+use egui_dock::{DockArea, DockState, TabViewer};
+use egui_plot::{Line, Plot, PlotPoints};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use xcp_a2l::{Characteristic, Measurement, Module, datatype_size};
+use xcp_proto::daq::{DaqDecoder, DaqPlan, DaqSignal};
+use xcp_proto::mock::{MockConfig, MockTransport};
+use xcp_proto::transport::{CanTransport, Framing, SerialTransport, TcpTransport, Transport};
+use xcp_proto::{SocketCan, XcpMaster};
+
+enum Command {
+    Connect { kind: String, target: String, module: Module },
+    Start { selected: Vec<usize> },
+    Write { index: usize, text: String },
+    Disconnect,
+}
+
+struct Shared {
+    status: String,
+    log: Vec<String>,
+    module: Option<Module>,
+    samples: HashMap<usize, Vec<[f64; 2]>>,
+    values: HashMap<usize, f64>,
+    events: Vec<String>,
+    daq_lines: Vec<String>,
+    t0: Option<Instant>,
+}
+
+impl Shared {
+    fn log(&mut self, line: String) {
+        self.log.push(line);
+        if self.log.len() > 400 {
+            self.log.drain(0..100);
+        }
+    }
+}
+
+struct XcpApp {
+    dock: DockState<Tab>,
+    shared: Arc<Mutex<Shared>>,
+    tx: std::sync::mpsc::Sender<Command>,
+    kind: String,
+    target: String,
+    selected: Vec<bool>,
+    cal_text: HashMap<usize, String>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Tab {
+    Connect,
+    Measure,
+    Calibrate,
+    Daq,
+    Log,
+}
+
+impl Tab {
+    fn title(&self) -> &'static str {
+        match self {
+            Tab::Connect => "Connect",
+            Tab::Measure => "Measure",
+            Tab::Calibrate => "Calibrate",
+            Tab::Daq => "DAQ",
+            Tab::Log => "Log",
+        }
+    }
+}
+
+struct Viewer<'a> {
+    app: &'a mut XcpApp,
+}
+
+impl TabViewer for Viewer<'_> {
+    type Tab = Tab;
+
+    fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
+        tab.title().into()
+    }
+
+    fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
+        #[allow(deprecated)]
+        egui::Id::new(tab.title())
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+        match tab {
+            Tab::Connect => connect_ui(ui, self.app),
+            Tab::Measure => measure_ui(ui, self.app),
+            Tab::Calibrate => cal_ui(ui, self.app),
+            Tab::Daq => daq_ui(ui, self.app),
+            Tab::Log => log_ui(ui, self.app),
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    let shared = Arc::new(Mutex::new(Shared {
+        status: "disconnected".into(),
+        log: Vec::new(),
+        module: None,
+        samples: HashMap::new(),
+        values: HashMap::new(),
+        events: Vec::new(),
+        daq_lines: Vec::new(),
+        t0: None,
+    }));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker_shared = Arc::clone(&shared);
+    thread::spawn(move || worker(rx, worker_shared));
+    let app = XcpApp {
+        dock: DockState::new(vec![Tab::Connect, Tab::Measure, Tab::Calibrate, Tab::Daq, Tab::Log]),
+        shared,
+        tx,
+        kind: "Simulator".into(),
+        target: "127.0.0.1:5555".into(),
+        selected: Vec::new(),
+        cal_text: HashMap::new(),
+    };
+    eframe::run_native(
+        "xcp-client",
+        eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::new(app))),
+    )
+}
+
+impl eframe::App for XcpApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+        let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
+        DockArea::new(&mut dock).show_inside(ui, &mut Viewer { app: self });
+        self.dock = dock;
+    }
+}
+
+fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
+    let status = app.shared.lock().unwrap().status.clone();
+    ui.label(&status);
+    egui::ComboBox::from_label("Transport")
+        .selected_text(&app.kind)
+        .show_ui(ui, |ui| {
+            for kind in ["Simulator", "TCP", "Serial", "SocketCAN"] {
+                ui.selectable_value(&mut app.kind, kind.into(), kind);
+            }
+        });
+    ui.label(match app.kind.as_str() {
+        "Serial" => "Serial port",
+        "SocketCAN" => "CAN interface (command 0x7E0, response 0x7E1)",
+        "Simulator" => "Ignored for the built-in slave",
+        _ => "Host:port",
+    });
+    ui.text_edit_singleline(&mut app.target);
+    if ui.button("Open A2L or MAP").clicked() {
+        if let Some(path) = rfd::FileDialog::new().pick_file() {
+            let path_s = path.display().to_string();
+            let loaded = if path_s.ends_with(".map") || path_s.ends_with(".sym") {
+                xcp_a2l::load_paths(path_s.ends_with(".map").then_some(path.as_path()), None, path_s.ends_with(".sym").then_some(path.as_path()), None)
+            } else {
+                xcp_a2l::load_paths(None, None, None, Some(path.as_path()))
+            };
+            match loaded {
+                Ok(module) => {
+                    app.selected = vec![true; module.measurements.len()];
+                    app.cal_text.clear();
+                    let mut g = app.shared.lock().unwrap();
+                    g.log(format!("loaded {} measurements from {path_s}", module.measurements.len()));
+                    g.module = Some(module);
+                }
+                Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
+            }
+        }
+    }
+    if ui.button("Connect").clicked() {
+        let module = app.shared.lock().unwrap().module.clone().unwrap_or_else(simulator_module);
+        app.selected = vec![true; module.measurements.len()];
+        let _ = app.tx.send(Command::Connect { kind: app.kind.clone(), target: app.target.clone(), module });
+    }
+    if ui.button("Disconnect").clicked() {
+        let _ = app.tx.send(Command::Disconnect);
+    }
+}
+
+fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
+    let module = app.shared.lock().unwrap().module.clone();
+    let Some(module) = module else {
+        ui.label("Connect and load an A2L first.");
+        return;
+    };
+    if app.selected.len() != module.measurements.len() {
+        app.selected = vec![true; module.measurements.len()];
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Start DAQ").clicked() {
+            let selected: Vec<usize> = app.selected.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+            let _ = app.tx.send(Command::Start { selected });
+        }
+    });
+    egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+        for (i, m) in module.measurements.iter().enumerate() {
+            let value = app.shared.lock().unwrap().values.get(&i).copied();
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut app.selected[i], &m.name);
+                ui.label(format!("0x{:08X} {}", m.address, m.datatype));
+                if let Some(v) = value {
+                    ui.label(format!("{v:.4} {}", m.unit));
+                }
+            });
+        }
+    });
+    let samples = app.shared.lock().unwrap().samples.clone();
+    Plot::new("meas").height(280.0).show(ui, |plot| {
+        for (i, m) in module.measurements.iter().enumerate() {
+            if !app.selected[i] {
+                continue;
+            }
+            if let Some(pts) = samples.get(&i) {
+                plot.line(Line::new(&m.name, PlotPoints::from(pts.clone())));
+            }
+        }
+    });
+}
+
+fn cal_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
+    let chars: Vec<Characteristic> = app.shared.lock().unwrap().module.as_ref().map(|m| m.characteristics.clone()).unwrap_or_default();
+    if chars.is_empty() {
+        ui.label("No characteristics in the A2L.");
+        return;
+    }
+    for (i, c) in chars.iter().enumerate() {
+        let text = app.cal_text.entry(i).or_insert_with(|| "0".into());
+        ui.horizontal(|ui| {
+            ui.label(format!("{} ({})", c.name, c.datatype));
+            ui.text_edit_singleline(text);
+            if ui.button("Write").clicked() {
+                let _ = app.tx.send(Command::Write { index: i, text: text.clone() });
+            }
+        });
+        if c.length > datatype_size(&c.datatype) {
+            ui.label(format!("array of {} bytes at 0x{:08X}; the value writes the first element", c.length, c.address));
+        }
+    }
+}
+
+fn daq_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
+    let g = app.shared.lock().unwrap();
+    ui.label("Events");
+    for ev in &g.events {
+        ui.label(ev);
+    }
+    ui.separator();
+    for line in &g.daq_lines {
+        ui.label(line);
+    }
+}
+
+fn log_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
+    let log = app.shared.lock().unwrap().log.clone();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for line in log.iter().rev().take(200) {
+            ui.label(line);
+        }
+    });
+}
+
+fn simulator_module() -> Module {
+    xcp_a2l::Module::parse(
+        r#"
+        /begin MEASUREMENT demo_counter "tick" ULONG NO_COMPU_METHOD 0 0 0 1
+          ECU_ADDRESS 0x20000000
+        /end MEASUREMENT
+        /begin MEASUREMENT demo_sine "sine" FLOAT32_IEEE NO_COMPU_METHOD 0 0 -1 1
+          ECU_ADDRESS 0x20000008
+        /end MEASUREMENT
+        /begin CHARACTERISTIC demo_gain "gain" VALUE 0x20000004 RL_F32 0 NO_COMPU_METHOD -10 10
+        /end CHARACTERISTIC
+        /begin RECORD_LAYOUT RL_F32 FNC_VALUES 1 FLOAT32_IEEE ROW_DIR DIRECT /end RECORD_LAYOUT
+        /begin EVENT "10ms" "10ms" 0 DAQ 0xFF 10 6 0 /end EVENT
+        "#,
+    )
+    .expect("built-in A2L")
+}
+
+fn open_transport(kind: &str, target: &str) -> Result<Box<dyn Transport>, String> {
+    match kind {
+        "TCP" => TcpTransport::connect(target, Duration::from_secs(2)).map(|t| Box::new(t) as Box<dyn Transport>).map_err(|e| e.to_string()),
+        "Serial" => {
+            SerialTransport::open(target, 115200, Framing::SXI_LEN_CTR_WORD)
+                .map(|t| Box::new(t) as Box<dyn Transport>)
+                .map_err(|e| e.to_string())
+        }
+        "SocketCAN" => {
+            let driver = SocketCan::open(target).map_err(|e| e.to_string())?;
+            let t = CanTransport { driver, tx_id: 0x7E0, rx_id: 0x7E1, extended: false, pad: true };
+            Ok(Box::new(t))
+        }
+        _ => Ok(Box::new(MockTransport::new(MockConfig::default()))),
+    }
+}
+
+fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
+    let mut master: Option<XcpMaster> = None;
+    let mut decoder: Option<DaqDecoder> = None;
+    let mut module: Option<Module> = None;
+    loop {
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                Command::Disconnect => {
+                    if let Some(m) = master.as_mut() {
+                        let _ = m.disconnect();
+                    }
+                    master = None;
+                    decoder = None;
+                    shared.lock().unwrap().status = "disconnected".into();
+                }
+                Command::Connect { kind, target, module: loaded } => {
+                    module = Some(loaded.clone());
+                    match open_transport(&kind, &target) {
+                        Ok(transport) => {
+                            let mut m = XcpMaster::new(transport);
+                            match m.connect() {
+                                Ok(info) => {
+                                    let id = m.get_id(0).unwrap_or_default();
+                                    let events = m.get_daq_info().ok().map(|d| m.get_daq_events(&d)).unwrap_or_default();
+                                    let mut g = shared.lock().unwrap();
+                                    g.status = format!("connected {kind} CTO {} DTO {} id {id}", info.max_cto, info.max_dto);
+                                    let status = g.status.clone();
+                                    g.log(format!("CONNECT resource 0x{:02X} {status}", info.resource));
+                                    g.events = events.iter().map(|e| format!("{} ch {} {}", e.name, e.channel, e.cycle_seconds().map(|s| format!("{s:.4}s")).unwrap_or_default())).collect();
+                                    g.module = Some(loaded);
+                                    g.t0 = None;
+                                    g.samples.clear();
+                                }
+                                Err(e) => shared.lock().unwrap().log(format!("CONNECT failed: {e}")),
+                            }
+                            master = Some(m);
+                        }
+                        Err(e) => shared.lock().unwrap().log(format!("transport: {e}")),
+                    }
+                }
+                Command::Start { selected } => {
+                    let Some(m) = master.as_mut() else { continue };
+                    let Some(module) = module.as_ref() else { continue };
+                    match start_daq(m, module, &selected) {
+                        Ok((built, lines)) => {
+                            let mut g = shared.lock().unwrap();
+                            g.daq_lines = lines;
+                            g.log(format!("DAQ started, {} list(s)", built.lists.len()));
+                            decoder = Some(DaqDecoder::new(built));
+                        }
+                        Err(e) => shared.lock().unwrap().log(format!("DAQ: {e}")),
+                    }
+                }
+                Command::Write { index, text } => {
+                    let Some(m) = master.as_mut() else { continue };
+                    let Some(module) = module.as_ref() else { continue };
+                    let Some(c) = module.characteristics.get(index) else { continue };
+                    match encode_value(&text, &c.datatype, module.little_endian) {
+                        Ok(bytes) => match m.write_memory(c.address as u32, 0, &bytes) {
+                            Ok(()) => shared.lock().unwrap().log(format!("DOWNLOAD {} = {text}", c.name)),
+                            Err(e) => shared.lock().unwrap().log(format!("DOWNLOAD {}: {e}", c.name)),
+                        },
+                        Err(e) => shared.lock().unwrap().log(e),
+                    }
+                }
+            }
+        }
+        if let (Some(m), Some(plan)) = (master.as_mut(), decoder.as_mut()) {
+            if m.poll(Duration::from_millis(20)).is_ok() {
+                let mut samples = Vec::new();
+                while let Some((when, pkt)) = m.pop_dto() {
+                    plan.decode(&pkt, &mut samples);
+                    let _ = when;
+                }
+                if !samples.is_empty() {
+                    let mut g = shared.lock().unwrap();
+                    let t0 = *g.t0.get_or_insert_with(Instant::now);
+                    let module = g.module.clone();
+                    for s in samples {
+                        let t = t0.elapsed().as_secs_f64();
+                        let dtype = module.as_ref().and_then(|mod_| mod_.measurements.get(s.id)).map(|m| m.datatype.clone()).unwrap_or_else(|| "ULONG".into());
+                        let le = module.as_ref().map(|m| m.little_endian).unwrap_or(true);
+                        let v = decode_value(&s.data, &dtype, le);
+                        g.values.insert(s.id, v);
+                        let series = g.samples.entry(s.id).or_default();
+                        series.push([t, v]);
+                        if series.len() > 500 {
+                            series.drain(0..series.len() - 500);
+                        }
+                    }
+                }
+            }
+        } else {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn start_daq(m: &mut XcpMaster, module: &Module, selected: &[usize]) -> Result<(DaqPlan, Vec<String>), String> {
+    let info = m.get_daq_info().map_err(|e| e.to_string())?;
+    let mut signals = Vec::new();
+    for id in selected {
+        let meas: &Measurement = module.measurements.get(*id).ok_or("measurement missing")?;
+        let event = module.events.iter().find(|e| e.name == meas.event).map(|e| e.channel).unwrap_or(0);
+        signals.push(DaqSignal {
+            id: *id,
+            addr: meas.address as u32,
+            ext: 0,
+            size: meas.length.max(datatype_size(&meas.datatype)),
+            event,
+            prescaler: 1,
+        });
+    }
+    let mut plan = DaqPlan::build(&signals, &info, m.info.max_dto as usize, !module.little_endian).map_err(|e| e.to_string())?;
+    plan.start(m).map_err(|e| e.to_string())?;
+    let lines = plan.lists.iter().enumerate().map(|(i, l)| format!("list {i} event {} odts {} pid {}", l.event, l.odts.len(), l.first_pid)).collect();
+    Ok((plan, lines))
+}
+
+fn encode_value(text: &str, datatype: &str, little: bool) -> Result<Vec<u8>, String> {
+    let v: f64 = text.trim().parse().map_err(|_| format!("not a number: {text}"))?;
+    let mut bytes = match datatype {
+        "SBYTE" => vec![v as i8 as u8],
+        "UBYTE" => vec![v as u8],
+        "SWORD" => (v as i16).to_le_bytes().to_vec(),
+        "UWORD" => (v as u16).to_le_bytes().to_vec(),
+        "SLONG" => (v as i32).to_le_bytes().to_vec(),
+        "ULONG" => (v as u32).to_le_bytes().to_vec(),
+        "FLOAT32_IEEE" => (v as f32).to_le_bytes().to_vec(),
+        "FLOAT64_IEEE" => v.to_le_bytes().to_vec(),
+        _ => vec![v as u8],
+    };
+    if !little {
+        bytes.reverse();
+    }
+    Ok(bytes)
+}
+
+fn decode_value(data: &[u8], datatype: &str, little: bool) -> f64 {
+    let mut b = data.to_vec();
+    if !little {
+        b.reverse();
+    }
+    match datatype {
+        "SBYTE" => *b.first().unwrap_or(&0) as i8 as f64,
+        "UBYTE" => *b.first().unwrap_or(&0) as f64,
+        "SWORD" => i16::from_le_bytes([*b.first().unwrap_or(&0), *b.get(1).unwrap_or(&0)]) as f64,
+        "UWORD" => u16::from_le_bytes([*b.first().unwrap_or(&0), *b.get(1).unwrap_or(&0)]) as f64,
+        "SLONG" => i32::from_le_bytes(pad4(&b)) as f64,
+        "FLOAT32_IEEE" => f32::from_le_bytes(pad4(&b)) as f64,
+        "FLOAT64_IEEE" => f64::from_le_bytes(pad8(&b)),
+        _ => u32::from_le_bytes(pad4(&b)) as f64,
+    }
+}
+
+fn pad4(b: &[u8]) -> [u8; 4] {
+    let mut a = [0u8; 4];
+    for (i, v) in b.iter().take(4).enumerate() {
+        a[i] = *v;
+    }
+    a
+}
+fn pad8(b: &[u8]) -> [u8; 8] {
+    let mut a = [0u8; 8];
+    for (i, v) in b.iter().take(8).enumerate() {
+        a[i] = *v;
+    }
+    a
+}

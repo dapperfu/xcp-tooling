@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["xcp-proto", "xcp-a2l", "xcp-client"]
+
+[profile.release]
+opt-level = 2

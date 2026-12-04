@@ -1,0 +1,17 @@
+//! XCP master (client) protocol implementation.
+//!
+//! * [`transport`] – TCP / UDP / serial transports and framing
+//! * [`master`] – command layer (CONNECT, UPLOAD, DOWNLOAD, DAQ commands...)
+//! * [`daq`] – DAQ list planning and DTO stream decoding
+//! * [`mock`] – an in-process XCP slave used for tests and the GUI simulator
+
+pub mod daq;
+pub mod master;
+pub mod mock;
+pub mod socketcan;
+pub mod transport;
+
+pub use daq::{DaqDecoder, DaqPlan, DaqSample, DaqSignal};
+pub use master::{cmd, ConnectInfo, DaqEventInfo, DaqInfo, XcpError, XcpMaster};
+pub use socketcan::SocketCan;
+pub use transport::{CanTransport, Framing, SerialTransport, TcpTransport, Transport, UdpTransport};

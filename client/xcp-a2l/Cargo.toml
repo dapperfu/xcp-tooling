@@ -1,0 +1,9 @@
+[package]
+name = "xcp-a2l"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gimli = "0.34.0"
+object = "0.41.0"
+regex = "1.13.2"
