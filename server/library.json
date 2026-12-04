@@ -1,0 +1,19 @@
+{
+  "name": "xcp",
+  "version": "0.1.0",
+  "description": "Drop-in ASAM XCP server (slave) with calibration and dynamic DAQ for Arduino, PlatformIO, FreeRTOS and bare-metal targets. Serial, UDP, TCP and CAN transports.",
+  "keywords": "xcp, calibration, measurement, a2l, daq, asam",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "xcp.h",
+  "build": {
+    "srcDir": "src",
+    "extraScript": "scripts/xcp_pio.py"
+  },
+  "examples": [
+    { "name": "ArduinoSerial", "base": "examples/ArduinoSerial", "files": ["ArduinoSerial.ino"] },
+    { "name": "ESP8266Udp", "base": "examples/ESP8266Udp", "files": ["ESP8266Udp.ino"] },
+    { "name": "ESP32Tcp", "base": "examples/ESP32Tcp", "files": ["ESP32Tcp.ino"] }
+  ]
+}
