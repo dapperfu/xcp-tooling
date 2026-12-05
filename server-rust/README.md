@@ -87,7 +87,8 @@ the framing and each transport except SocketCAN. `xcp-wire/tests/packets.rs`
 checks the packets against known bytes in both byte orders, and that `parse`
 reads what `encode` writes. `make test-server-rust` also
 runs the C server's host test (`server/tests/test_demo.py`) against the Rust
-demo ECU.
+demo ECU, and the master of `client/xcp-proto`, which builds and reads its
+packets with `xcp-wire` too (`client/xcp-proto/tests/demo_ecu.rs`).
 
 ## Differences from the C server
 
@@ -103,8 +104,6 @@ demo ECU.
 
 ## Not done yet
 
-- `client/xcp-proto` still has its own packet code; it has not moved to
-  `xcp-wire`.
 - `xcp-wire` does not model the responses to GET_SEGMENT_INFO,
   GET_SEGMENT_MODE and TIME_CORRELATION_PROPERTIES, nor the packets of the
   programming commands. The server answers the first three with the bytes of
