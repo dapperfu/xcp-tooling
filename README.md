@@ -48,9 +48,21 @@ lists them. It needs CMake and a C compiler for the server (Linux) and Rust
 | `make demo` | run `xcp_demo`, a demo ECU on TCP and UDP port 5555 (`PORT=...`), for trying the client without hardware; `make demo-rust` runs the one of the Rust server |
 | `make run` | run the desktop client |
 | `make install` | install `xcp-a2l` and `xcp-client` into `~/.cargo/bin` (`PREFIX=...`) |
+| `make deb` | `.deb` of the host tools, installed under `/opt/e200-tooling` with `xcp-a2l` on `PATH` |
 | `make fmt`, `make lint` | format the Rust code, run clippy |
 | `make check` | format check, clippy and all tests |
-| `make clean` | remove `server/build`, `server-rust/target` and `client/target` |
+| `make clean` | remove `server/build`, `server-rust/target`, `client/target` and the `.deb` |
+
+`make deb` writes `build/deb/e200-tooling_<version>_<arch>.deb`. It packages
+the PC programs `xcp-a2l` and `xcp-client`. Installing that package puts them
+in `/opt/e200-tooling/bin`, links them from `/usr/bin` so they are on the
+default `PATH`, and adds `/opt/e200-tooling/bin` to `PATH` for login shells:
+
+```bash
+sudo apt install ./build/deb/e200-tooling_*_*.deb
+```
+
+`apt` also installs the desktop libraries `xcp-client` loads.
 
 An A2L file for a firmware build, once `xcp-a2l` is installed:
 
