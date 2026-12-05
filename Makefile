@@ -57,12 +57,14 @@ client: ## Build the Rust client tools, optimised (client/target/release)
 
 test: test-server test-server-rust test-client ## Run every test
 
-test-server: server ## Run the server's tests (ctest)
+test-server: server ## Run the server's tests (ctest), and the Rust master against the demo ECU
 	ctest --test-dir $(SERVER_BUILD) --output-on-failure
+	cd $(CLIENT_DIR) && XCP_DEMO=$(abspath $(SERVER_BUILD)/xcp_demo) $(CARGO) test -p xcp-proto --test demo_ecu
 
 test-server-rust: server-rust ## Test the Rust server: against the C core, its transports, the demo ECU
 	cd $(RUST_DIR) && $(CARGO) test --release --all-features
 	XCP_DEMO=$(abspath $(RUST_DEMO)) python3 $(SERVER_DIR)/tests/test_demo.py
+	cd $(CLIENT_DIR) && XCP_DEMO=$(abspath $(RUST_DEMO)) $(CARGO) test -p xcp-proto --test demo_ecu
 
 test-client: ## Run the client workspace's tests (cargo test)
 	cd $(CLIENT_DIR) && $(CARGO) test --workspace
