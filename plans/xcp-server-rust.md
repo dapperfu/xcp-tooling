@@ -77,7 +77,7 @@ Other rules:
 
 Stage 1 is in `server-rust/` (see its README), with these parts of it open:
 
-- `xcp-wire` has the codes but not the typed packets, so the core still reads commands by offset, and `client/xcp-proto` has not moved to it.
+- `xcp-wire` has the typed commands and responses and the core uses them, but `client/xcp-proto` has not moved to it. Three responses are not modelled (GET_SEGMENT_INFO, GET_SEGMENT_MODE, TIME_CORRELATION_PROPERTIES): the C server's bytes for them could not be checked against the standard's text.
 - There is no `Lock` trait. A server shared with interrupts is wrapped in `Shared` (critical-section); on a host the task service holds it in a mutex.
 - The SocketCAN transport has not been run, for lack of a `vcan` interface.
 - The DEVKIT example has not moved to the crate.
