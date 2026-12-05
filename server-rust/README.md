@@ -8,7 +8,7 @@ command streams.
 
 | Crate | Contents |
 | --- | --- |
-| [`xcp-wire`](xcp-wire) | The codes of the protocol: commands, packet identifiers, errors, timestamp units. |
+| [`xcp-wire`](xcp-wire) | The packets of the protocol, for a server and for a master: `Command` and `Response` with `parse` and `encode` in either byte order, and the codes under them. |
 | [`xcp-server`](xcp-server) | The server. The core does no I/O; the transports are cargo features. |
 | [`xcp-server-macros`](xcp-server-macros) | `#[measurement]` and `#[calibration]`, re-exported by `xcp-server`. |
 
@@ -83,7 +83,9 @@ The tests need a C compiler: `tests/differential.rs` compiles
 `server/src/xcp_core.c` in six configurations and sends 150 random streams of
 commands, events and disconnects to each and to the Rust core. Responses, DAQ
 packets and the memory afterwards must be equal. `tests/transports.rs` covers
-the framing and each transport except SocketCAN. `make test-server-rust` also
+the framing and each transport except SocketCAN. `xcp-wire/tests/packets.rs`
+checks the packets against known bytes in both byte orders, and that `parse`
+reads what `encode` writes. `make test-server-rust` also
 runs the C server's host test (`server/tests/test_demo.py`) against the Rust
 demo ECU.
 
@@ -101,8 +103,12 @@ demo ECU.
 
 ## Not done yet
 
-- `xcp-wire` holds the codes only. Typed packets with `parse` and `encode`,
-  and the move of `client/xcp-proto` to it, are still to do.
+- `client/xcp-proto` still has its own packet code; it has not moved to
+  `xcp-wire`.
+- `xcp-wire` does not model the responses to GET_SEGMENT_INFO,
+  GET_SEGMENT_MODE and TIME_CORRELATION_PROPERTIES, nor the packets of the
+  programming commands. The server answers the first three with the bytes of
+  the C server.
 - The SocketCAN transport is built but was not run: it needs a `vcan`
   interface.
 - The DEVKIT-MPC5744P example still uses its own copy of the server.
