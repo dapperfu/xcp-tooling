@@ -3,12 +3,13 @@
 #
 # The server (C, CMake) builds into server/build, the server in Rust into
 # server-rust/target and the client tools (Rust, cargo) into client/target.
-# `make help` lists the targets.
+# `make deb` packs the host tools into a .deb. `make help` lists the targets.
 #
 # Variables:
 #   BUILD_TYPE  CMake build type of the server (default: RelWithDebInfo)
 #   PORT        TCP and UDP port of the demo ECU (default: 5555)
 #   PREFIX      where `make install` puts the tools (default: ~/.cargo)
+#   DEB_PREFIX  prefix of the host tools inside the .deb (default: /opt/e200-tooling)
 #   CMAKE, CARGO  the commands to use
 ########################################################################
 
@@ -17,6 +18,8 @@ CARGO      ?= cargo
 BUILD_TYPE ?= RelWithDebInfo
 PORT       ?= 5555
 PREFIX     ?= $(HOME)/.cargo
+DEB_PREFIX ?= /opt/e200-tooling
+DEB_DEST   ?= build/deb
 
 SERVER_DIR   := server
 SERVER_BUILD := $(SERVER_DIR)/build
@@ -27,8 +30,8 @@ CLIENT_DIR   := client
 .DEFAULT_GOAL := help
 
 .PHONY: help all build server server-rust client test test-server \
-        test-server-rust test-client demo demo-rust run install setup fmt \
-        fmt-check lint check submodules clean
+        test-server-rust test-client demo demo-rust run install deb setup \
+        fmt fmt-check lint check submodules clean
 
 help: ## List the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-17s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -86,6 +89,9 @@ install: ## Install xcp-a2l and xcp-client into PREFIX/bin
 	$(CARGO) install --locked --root $(PREFIX) --path $(CLIENT_DIR)/xcp-a2l
 	$(CARGO) install --locked --root $(PREFIX) --path $(CLIENT_DIR)/xcp-client
 
+deb: client ## Build a .deb of xcp-a2l and xcp-client for /opt/e200-tooling
+	DEB_PREFIX='$(DEB_PREFIX)' DEB_DEST='$(abspath $(DEB_DEST))' CLIENT_DIR='$(abspath $(CLIENT_DIR))' packaging/deb.sh
+
 ########################################################################
 # Housekeeping
 ########################################################################
@@ -111,7 +117,7 @@ check: fmt-check lint test ## What to run before a commit: format check, lint, t
 submodules: ## Fetch the git submodules (.cursor/rules)
 	git submodule update --init --recursive
 
-clean: ## Remove server/build, server-rust/target and client/target
-	rm -rf $(SERVER_BUILD)
+clean: ## Remove server/build, server-rust/target, client/target and the .deb
+	rm -rf $(SERVER_BUILD) $(DEB_DEST)
 	cd $(RUST_DIR) && $(CARGO) clean
 	cd $(CLIENT_DIR) && $(CARGO) clean
