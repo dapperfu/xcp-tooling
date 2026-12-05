@@ -22,3 +22,4 @@
 # Build trees
 server/build/
 client/target/
+server-rust/target/
