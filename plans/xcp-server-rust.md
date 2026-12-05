@@ -16,7 +16,7 @@ A cargo workspace `server-rust/`, separate from `client/` because it builds for 
 | --- | --- |
 | `xcp-wire` | `no_std`. Command, error, event and service request codes; typed packets with `parse` and `encode` for both byte orders. `client/xcp-proto` moves to it, so master and server share one definition. |
 | `xcp-server` | `no_std`, no heap. The protocol core: session state machine, memory transfer, calibration, DAQ. It does no I/O. |
-| `xcp-server-macros` | `#[xcp::measurement(event = "10ms")]` and `#[xcp::calibration]` on a `static`. Each emits an `xcp_symbol_t` record in section `xcp_symbols`, with the layout of `XCP_MEAS` / `XCP_CAL`, so `xcp-a2l` reads Rust and C images alike. |
+| `xcp-server-macros` | `#[measurement(event = EV_10MS)]` and `#[calibration]` on a `static`. Each emits an `xcp_symbol_t` record in section `xcp_symbols`, with the layout of `XCP_MEAS` / `XCP_CAL`, so `xcp-a2l` reads Rust and C images alike. |
 | Transport adapters | Behind cargo features of `xcp-server`: `embedded-can` (one packet per frame), `embedded-io` (SxI), std TCP and UDP, Linux SocketCAN. The `LEN | CTR` framing and the deframer are here. |
 
 ## Core interface
@@ -72,6 +72,18 @@ Other rules:
 - **The existing master.** `client/xcp-proto` and its tests run against the Rust server over TCP and SocketCAN.
 - **Traceability.** A table maps each command section of the ASAM table of contents and each `SWS_Xcp` ID to a test, or to "not applicable" with the reason.
 - **On a target.** The DEVKIT example moves to the crate and its QEMU test (`qemu_test.py`) still passes.
+
+## Status
+
+Stage 1 is in `server-rust/` (see its README), with these parts of it open:
+
+- `xcp-wire` has the codes but not the typed packets, so the core still reads commands by offset, and `client/xcp-proto` has not moved to it.
+- There is no `Lock` trait. A server shared with interrupts is wrapped in `Shared` (critical-section); on a host the task service holds it in a mutex.
+- The SocketCAN transport has not been run, for lack of a `vcan` interface.
+- The DEVKIT example has not moved to the crate.
+- There is no traceability table yet.
+
+Checked: the differential test (six configurations, 150 streams each, no difference), `server/tests/test_demo.py` against the Rust demo over TCP and UDP, `xcp-a2l` on the Rust demo image, and a `no_std` build of the library for the big-endian e200 target of the DEVKIT.
 
 ## Out of this plan
 
