@@ -472,7 +472,7 @@ impl MockSlave {
         for li in 0..self.lists.len() {
             let fire = {
                 let l = &mut self.lists[li];
-                if !l.running || (l.event == 1 && self.ticks % 10 != 0) {
+                if !l.running || (l.event == 1 && !self.ticks.is_multiple_of(10)) {
                     false
                 } else {
                     l.counter += 1;

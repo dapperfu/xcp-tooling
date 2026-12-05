@@ -376,11 +376,10 @@ fn make_unique(symbols: &mut [RawSymbol], warnings: &mut Vec<String>) {
 
 pub fn generate(opts: &Options) -> Result<Generated, String> {
     let Options { map, elf, sym, a2l, all } = *opts;
-    if let Some(path) = a2l {
-        if map.is_none() && elf.is_none() && sym.is_none() {
+    if let Some(path) = a2l
+        && map.is_none() && elf.is_none() && sym.is_none() {
             return Ok(Generated { module: Module::parse(&read(path)?)?, warnings: Vec::new() });
         }
-    }
     let mut warnings = Vec::new();
     let map_info = match map {
         Some(path) => {
@@ -489,11 +488,10 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
     if let Some(path) = a2l {
         let existing = Module::parse(&read(path)?)?;
         let keep_method = |compu: &str, module_compu: &mut Vec<CompuMethod>| {
-            if let Some(method) = existing.compu.iter().find(|c| c.name == compu) {
-                if !module_compu.iter().any(|c| c.name == compu) {
+            if let Some(method) = existing.compu.iter().find(|c| c.name == compu)
+                && !module_compu.iter().any(|c| c.name == compu) {
                     module_compu.push(method.clone());
                 }
-            }
         };
         for m in &mut module.measurements {
             let Some(prev) = existing.measurement(&m.name) else { continue };

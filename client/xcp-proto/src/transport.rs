@@ -357,8 +357,8 @@ pub fn list_serial_ports() -> Vec<String> {
         .unwrap_or_default();
     // Without libudev enumeration may be empty on Linux: fall back to a /dev scan.
     #[cfg(unix)]
-    if v.is_empty() {
-        if let Ok(rd) = std::fs::read_dir("/dev") {
+    if v.is_empty()
+        && let Ok(rd) = std::fs::read_dir("/dev") {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
                 if n.starts_with("ttyUSB") || n.starts_with("ttyACM") || n.starts_with("cu.usb") {
@@ -366,7 +366,6 @@ pub fn list_serial_ports() -> Vec<String> {
                 }
             }
         }
-    }
     v.sort();
     v
 }

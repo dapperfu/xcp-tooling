@@ -477,14 +477,13 @@ impl XcpMaster {
             ..Default::default()
         };
         // Resolution info is optional; keep permissive defaults if it is missing.
-        if let Ok(r) = self.command(&[cmd::GET_DAQ_RESOLUTION_INFO]) {
-            if r.len() >= 8 {
+        if let Ok(r) = self.command(&[cmd::GET_DAQ_RESOLUTION_INFO])
+            && r.len() >= 8 {
                 d.granularity_odt_entry = r[1].max(1);
                 d.max_odt_entry_size = r[2].max(1);
                 d.timestamp_mode = r[5];
                 d.timestamp_ticks = self.get_u16(&r[6..8]);
             }
-        }
         Ok(d)
     }
 

@@ -176,12 +176,11 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
         "COMPU_METHOD" if body.len() >= 5 => {
             let mut factor = 1.0;
             let mut offset = 0.0;
-            if let Some(p) = body.iter().position(|t| t == "COEFFS_LINEAR") {
-                if p + 2 < body.len() {
+            if let Some(p) = body.iter().position(|t| t == "COEFFS_LINEAR")
+                && p + 2 < body.len() {
                     factor = parse_num(&body[p + 1]);
                     offset = parse_num(&body[p + 2]);
                 }
-            }
             let vtab = body.iter().position(|t| t == "COMPU_TAB_REF").and_then(|p| body.get(p + 1)).cloned().unwrap_or_default();
             module.compu.push(CompuMethod {
                 name: body[0].clone(),
@@ -192,7 +191,7 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
             });
         }
         "COMPU_VTAB" if body.len() >= 4 => {
-            let pairs = body[4..].chunks_exact(2).take(parse_num(&body[3]) as usize).map(|p| (parse_num(&p[0]) as i64, p[1].clone())).collect();
+            let pairs = body[4..].as_chunks::<2>().0.iter().take(parse_num(&body[3]) as usize).map(|p| (parse_num(&p[0]) as i64, p[1].clone())).collect();
             module.vtabs.push(VerbTable { name: body[0].clone(), pairs });
         }
         "MEMORY_SEGMENT" if body.len() >= 7 => {

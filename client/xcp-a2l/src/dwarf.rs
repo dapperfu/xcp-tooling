@@ -258,7 +258,7 @@ fn data_ranges(file: &object::File) -> Vec<DataRange> {
         }
         let read_only = match section.flags() {
             object::SectionFlags::Elf { sh_flags, .. } => {
-                let sh_flags = sh_flags.0 as u64;
+                let sh_flags = sh_flags.0;
                 if sh_flags & SHF_ALLOC == 0 || sh_flags & (SHF_EXECINSTR | SHF_TLS) != 0 {
                     continue;
                 }
@@ -474,14 +474,13 @@ impl<'a> Types<'a> {
                 let mut name = self.string(ui, entry.attr_value(gimli::DW_AT_name));
                 let mut ty = self.follow(ui, entry.attr_value(gimli::DW_AT_type));
                 let origin = entry.attr_value(gimli::DW_AT_specification).or_else(|| entry.attr_value(gimli::DW_AT_abstract_origin));
-                if let Some((oi, off)) = self.follow(ui, origin) {
-                    if let Ok(decl) = self.units[oi].entry(off) {
+                if let Some((oi, off)) = self.follow(ui, origin)
+                    && let Ok(decl) = self.units[oi].entry(off) {
                         // With LTO the definition sits in an artificial unit.
                         unit_name = &unit_names[oi];
                         name = name.or_else(|| self.string(oi, decl.attr_value(gimli::DW_AT_name)));
                         ty = ty.or_else(|| self.follow(oi, decl.attr_value(gimli::DW_AT_type)));
                     }
-                }
                 let (Some(name), Some((ti, toff))) = (name, ty) else { continue };
                 out.push(DwarfVariable { name, unit: unit_name.clone(), address, ty: self.resolve(ti, toff, 0) });
             }

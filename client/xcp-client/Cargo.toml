@@ -9,6 +9,5 @@ egui_dock = { version = "0.23.0", features = ["serde"] }
 egui_plot = "0.39.0"
 rfd = "0.18.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
 xcp-proto = { path = "../xcp-proto" }
 xcp-a2l = { path = "../xcp-a2l" }

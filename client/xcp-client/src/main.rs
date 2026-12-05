@@ -14,7 +14,7 @@ use xcp_proto::transport::{CanTransport, Framing, SerialTransport, TcpTransport,
 use xcp_proto::{SocketCan, XcpMaster};
 
 enum Command {
-    Connect { kind: String, target: String, module: Module },
+    Connect { kind: String, target: String, module: Box<Module> },
     Start { selected: Vec<usize> },
     Write { index: usize, text: String },
     Disconnect,
@@ -154,8 +154,8 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
         _ => "Host:port",
     });
     ui.text_edit_singleline(&mut app.target);
-    if ui.button("Open A2L or MAP").clicked() {
-        if let Some(path) = rfd::FileDialog::new().pick_file() {
+    if ui.button("Open A2L or MAP").clicked()
+        && let Some(path) = rfd::FileDialog::new().pick_file() {
             let path_s = path.display().to_string();
             let loaded = if path_s.ends_with(".map") || path_s.ends_with(".sym") {
                 xcp_a2l::load_paths(path_s.ends_with(".map").then_some(path.as_path()), None, path_s.ends_with(".sym").then_some(path.as_path()), None)
@@ -173,11 +173,10 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
                 Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
             }
         }
-    }
     if ui.button("Connect").clicked() {
         let module = app.shared.lock().unwrap().module.clone().unwrap_or_else(simulator_module);
         app.selected = vec![true; module.measurements.len()];
-        let _ = app.tx.send(Command::Connect { kind: app.kind.clone(), target: app.target.clone(), module });
+        let _ = app.tx.send(Command::Connect { kind: app.kind.clone(), target: app.target.clone(), module: Box::new(module) });
     }
     if ui.button("Disconnect").clicked() {
         let _ = app.tx.send(Command::Disconnect);
@@ -317,7 +316,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     shared.lock().unwrap().status = "disconnected".into();
                 }
                 Command::Connect { kind, target, module: loaded } => {
-                    module = Some(loaded.clone());
+                    module = Some((*loaded).clone());
                     match open_transport(&kind, &target) {
                         Ok(transport) => {
                             let mut m = XcpMaster::new(transport);
@@ -330,7 +329,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                                     let status = g.status.clone();
                                     g.log(format!("CONNECT resource 0x{:02X} {status}", info.resource));
                                     g.events = events.iter().map(|e| format!("{} ch {} {}", e.name, e.channel, e.cycle_seconds().map(|s| format!("{s:.4}s")).unwrap_or_default())).collect();
-                                    g.module = Some(loaded);
+                                    g.module = Some(*loaded);
                                     g.t0 = None;
                                     g.samples.clear();
                                 }
