@@ -80,10 +80,9 @@ Stage 1 is in `server-rust/` (see its README), with these parts of it open:
 - `xcp-wire` has the typed commands and responses; the core, and the master and mock server of `client/xcp-proto`, use them. Three responses are not modelled (GET_SEGMENT_INFO, GET_SEGMENT_MODE, TIME_CORRELATION_PROPERTIES): the C server's bytes for them could not be checked against the standard's text.
 - There is no `Lock` trait. A server shared with interrupts is wrapped in `Shared` (critical-section); on a host the task service holds it in a mutex.
 - The SocketCAN transport has not been run, for lack of a `vcan` interface.
-- The DEVKIT example has not moved to the crate.
 - There is no traceability table yet.
 
-Checked: the master of `client/xcp-proto` against the C and the Rust demo (`tests/demo_ecu.rs`), the differential test (six configurations, 150 streams each, no difference), `server/tests/test_demo.py` against the Rust demo over TCP and UDP, `xcp-a2l` on the Rust demo image, and a `no_std` build of the library for the big-endian e200 target of the DEVKIT.
+Checked: the DEVKIT-MPC5744P example `buttons_pot_can` on the crate, with its QEMU test and an A2L file from its image (in DEVKIT-MPC5744P-Examples); the master of `client/xcp-proto` against the C and the Rust demo (`tests/demo_ecu.rs`), the differential test (six configurations, 150 streams each, no difference), `server/tests/test_demo.py` against the Rust demo over TCP and UDP, `xcp-a2l` on the Rust demo image, and a `no_std` build of the library for the big-endian e200 target of the DEVKIT.
 
 ## Out of this plan
 
