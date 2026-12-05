@@ -85,6 +85,15 @@ pub mod cmd {
     pub const ALLOC_ODT_ENTRY: u8 = 0xD3;
     /// The first (highest) code of the programming commands.
     pub const PROGRAM_START: u8 = 0xD2;
+    pub const PROGRAM_CLEAR: u8 = 0xD1;
+    pub const PROGRAM: u8 = 0xD0;
+    pub const PROGRAM_RESET: u8 = 0xCF;
+    pub const GET_PGM_PROCESSOR_INFO: u8 = 0xCE;
+    pub const GET_SECTOR_INFO: u8 = 0xCD;
+    pub const PROGRAM_PREPARE: u8 = 0xCC;
+    pub const PROGRAM_FORMAT: u8 = 0xCB;
+    pub const PROGRAM_NEXT: u8 = 0xCA;
+    pub const PROGRAM_MAX: u8 = 0xC9;
     /// The last (lowest) code of the programming commands.
     pub const PROGRAM_VERIFY: u8 = 0xC8;
     pub const WRITE_DAQ_MULTIPLE: u8 = 0xC7;
@@ -110,16 +119,23 @@ pub mod pid {
 pub enum ErrorCode {
     /// Answer to SYNCH.
     CmdSynch = 0x00,
+    CmdBusy = 0x10,
+    DaqActive = 0x11,
+    PgmActive = 0x12,
     CmdUnknown = 0x20,
     CmdSyntax = 0x21,
     OutOfRange = 0x22,
     WriteProtected = 0x23,
     AccessDenied = 0x24,
+    AccessLocked = 0x25,
     PageNotValid = 0x26,
     ModeNotValid = 0x27,
+    SegmentNotValid = 0x28,
     Sequence = 0x29,
     DaqConfig = 0x2A,
     MemoryOverflow = 0x30,
+    Generic = 0x31,
+    Verify = 0x32,
     ResourceTemporaryNotAccessible = 0x33,
 }
 
@@ -134,19 +150,51 @@ impl ErrorCode {
     pub const fn from_code(code: u8) -> Option<Self> {
         Some(match code {
             0x00 => Self::CmdSynch,
+            0x10 => Self::CmdBusy,
+            0x11 => Self::DaqActive,
+            0x12 => Self::PgmActive,
             0x20 => Self::CmdUnknown,
             0x21 => Self::CmdSyntax,
             0x22 => Self::OutOfRange,
             0x23 => Self::WriteProtected,
             0x24 => Self::AccessDenied,
+            0x25 => Self::AccessLocked,
             0x26 => Self::PageNotValid,
             0x27 => Self::ModeNotValid,
+            0x28 => Self::SegmentNotValid,
             0x29 => Self::Sequence,
             0x2A => Self::DaqConfig,
             0x30 => Self::MemoryOverflow,
+            0x31 => Self::Generic,
+            0x32 => Self::Verify,
             0x33 => Self::ResourceTemporaryNotAccessible,
             _ => return None,
         })
+    }
+
+    /// The name of the error in the standard, as `ERR_OUT_OF_RANGE`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CmdSynch => "ERR_CMD_SYNCH",
+            Self::CmdBusy => "ERR_CMD_BUSY",
+            Self::DaqActive => "ERR_DAQ_ACTIVE",
+            Self::PgmActive => "ERR_PGM_ACTIVE",
+            Self::CmdUnknown => "ERR_CMD_UNKNOWN",
+            Self::CmdSyntax => "ERR_CMD_SYNTAX",
+            Self::OutOfRange => "ERR_OUT_OF_RANGE",
+            Self::WriteProtected => "ERR_WRITE_PROTECTED",
+            Self::AccessDenied => "ERR_ACCESS_DENIED",
+            Self::AccessLocked => "ERR_ACCESS_LOCKED",
+            Self::PageNotValid => "ERR_PAGE_NOT_VALID",
+            Self::ModeNotValid => "ERR_MODE_NOT_VALID",
+            Self::SegmentNotValid => "ERR_SEGMENT_NOT_VALID",
+            Self::Sequence => "ERR_SEQUENCE",
+            Self::DaqConfig => "ERR_DAQ_CONFIG",
+            Self::MemoryOverflow => "ERR_MEMORY_OVERFLOW",
+            Self::Generic => "ERR_GENERIC",
+            Self::Verify => "ERR_VERIFY",
+            Self::ResourceTemporaryNotAccessible => "ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE",
+        }
     }
 }
 

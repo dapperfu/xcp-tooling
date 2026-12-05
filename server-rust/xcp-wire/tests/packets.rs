@@ -619,7 +619,8 @@ fn what_is_not_a_positive_response() {
         }
     }
     assert_eq!(ErrorCode::from_code(0x24), Some(ErrorCode::AccessDenied));
-    assert_eq!(ErrorCode::from_code(0x25), None);
+    assert_eq!(ErrorCode::from_code(0x34), None);
+    assert_eq!(ErrorCode::OutOfRange.name(), "ERR_OUT_OF_RANGE");
 }
 
 #[test]
