@@ -1,0 +1,10 @@
+[package]
+name = "xcp-wire"
+description = "XCP (ASAM MCD-1 XCP) command, error and packet identifier codes, for no_std"
+keywords = ["xcp", "asam", "calibration", "no-std"]
+categories = ["embedded", "no-std"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

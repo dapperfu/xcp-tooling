@@ -1,0 +1,48 @@
+[package]
+name = "xcp-server"
+description = "XCP server (slave) for no_std targets: calibration and dynamic DAQ, with serial, Ethernet and CAN transports"
+keywords = ["xcp", "asam", "calibration", "daq", "no-std"]
+categories = ["embedded", "no-std"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+xcp-wire.workspace = true
+xcp-server-macros = { workspace = true, optional = true }
+critical-section = { version = "1.2", optional = true }
+embedded-can = { version = "0.4", optional = true }
+embedded-io = { version = "0.6", optional = true }
+libc = { version = "0.2", optional = true }
+
+[features]
+default = ["macros"]
+# #[measurement] and #[calibration]
+macros = ["dep:xcp-server-macros"]
+# Shared<T>: a server used from the main loop and from interrupts
+critical-section = ["dep:critical-section"]
+# XCP on CAN with an embedded-can driver
+embedded-can = ["dep:embedded-can"]
+# XCP on SxI with an embedded-io reader and writer
+embedded-io = ["dep:embedded-io"]
+# Hosts: TCP and UDP, Linux SocketCAN, a monotonic clock, the task service
+std = ["dep:libc"]
+
+[dev-dependencies]
+libc = "0.2"
+embedded-can = "0.4"
+embedded-io = "0.6"
+
+[[example]]
+name = "posix_demo"
+required-features = ["std", "macros"]
+
+[[example]]
+name = "can_demo"
+required-features = ["std", "macros"]
+
+[[test]]
+name = "transports"
+required-features = ["std"]

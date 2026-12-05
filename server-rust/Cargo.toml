@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["xcp-wire", "xcp-server", "xcp-server-macros"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/dapperfu/xcp-tooling"
+
+[workspace.dependencies]
+xcp-wire = { path = "xcp-wire", version = "0.1.0" }
+xcp-server-macros = { path = "xcp-server-macros", version = "0.1.0" }
