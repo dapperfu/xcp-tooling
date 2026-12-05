@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Host test: starts build/xcp_demo on a private port and exercises
-CONNECT, UPLOAD/DOWNLOAD and a DAQ run over TCP and UDP."""
+CONNECT, UPLOAD/DOWNLOAD and a DAQ run over TCP and UDP.
+
+XCP_DEMO names another demo ECU with the same variables, for example the
+Rust one (server-rust); its addresses then come from nm instead of the
+linker map."""
 import os, re, socket, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEMO = os.path.join(HERE, "..", "build", "xcp_demo")
-MAP = os.path.join(HERE, "..", "build", "xcp_demo.map")
+DEMO = os.environ.get("XCP_DEMO") or os.path.join(HERE, "..", "build", "xcp_demo")
+MAP = None if os.environ.get("XCP_DEMO") else os.path.join(HERE, "..", "build", "xcp_demo.map")
 PORT = 15555
 
 
 def map_addr(name):
-    txt = open(MAP).read()
-    m = re.search(r"^\s+(0x[0-9a-f]+)\s+%s$" % re.escape(name), txt, re.M)
+    if MAP is None:
+        txt = subprocess.run(["nm", DEMO], check=True, capture_output=True, text=True).stdout
+        m = re.search(r"^([0-9a-f]+) \S %s$" % re.escape(name), txt, re.M)
+    else:
+        txt = open(MAP).read()
+        m = re.search(r"^\s+(0x[0-9a-f]+)\s+%s$" % re.escape(name), txt, re.M)
     assert m, name
     return int(m.group(1), 16)
 
