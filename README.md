@@ -35,37 +35,26 @@ hardware.
 
 ## Building
 
-The server and its tests, on Linux (CMake and a C compiler):
+The top-level `Makefile` runs the build and housekeeping tasks; `make` alone
+lists them. It needs CMake and a C compiler for the server (Linux) and Rust
+1.95 or newer for the client tools.
+
+| Command | Result |
+| --- | --- |
+| `make setup` | prepare a fresh checkout: git submodules, rustfmt and clippy |
+| `make build` | the server into `server/build`, the client tools into `client/target/release` (`make server`, `make client` for one of them) |
+| `make test` | the server's tests (ctest) and the client's (`cargo test`) |
+| `make demo` | run `xcp_demo`, a demo ECU on TCP and UDP port 5555 (`PORT=...`), for trying the client without hardware |
+| `make run` | run the desktop client |
+| `make install` | install `xcp-a2l` and `xcp-client` into `~/.cargo/bin` (`PREFIX=...`) |
+| `make fmt`, `make lint` | format the Rust code, run clippy |
+| `make check` | format check, clippy and all tests |
+| `make clean` | remove `server/build` and `client/target` |
+
+An A2L file for a firmware build, once `xcp-a2l` is installed:
 
 ```bash
-cmake -S server -B server/build
-```
-
-```bash
-cmake --build server/build
-```
-
-```bash
-ctest --test-dir server/build
-```
-
-This also builds `server/build/xcp_demo`, a demo ECU on TCP port 5555 for
-trying the client without hardware.
-
-The client tools (Rust 1.95 or newer), from `client/`:
-
-```bash
-cargo test --workspace
-```
-
-```bash
-cargo run --release -p xcp-client
-```
-
-An A2L file for a firmware build:
-
-```bash
-cargo run --release -p xcp-a2l -- --elf app.elf --map app.map --out app.a2l
+xcp-a2l --elf app.elf --map app.map --out app.a2l
 ```
 
 In a PlatformIO project the library does this after each link, when `xcp-a2l`
