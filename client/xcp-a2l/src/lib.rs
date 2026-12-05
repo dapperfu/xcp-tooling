@@ -210,7 +210,10 @@ fn limits(s: &RawSymbol) -> (f64, f64) {
         let width = mask.count_ones();
         let signed = matches!(s.datatype.as_str(), "SBYTE" | "SWORD" | "SLONG" | "A_INT64");
         return if signed && !s.is_bool {
-            (-(2f64.powi(width as i32 - 1)), 2f64.powi(width as i32 - 1) - 1.0)
+            (
+                -(2f64.powi(width as i32 - 1)),
+                2f64.powi(width as i32 - 1) - 1.0,
+            )
         } else {
             (0.0, 2f64.powi(width as i32) - 1.0)
         };
@@ -229,14 +232,25 @@ pub fn module_from_symbols(name: &str, symbols: &[RawSymbol]) -> Module {
 /// follow it.
 pub fn module_with_events(name: &str, symbols: &[RawSymbol], event_order: &[String]) -> Module {
     let mut events: Vec<Event> = Vec::new();
-    for ev in event_order.iter().chain(symbols.iter().filter(|s| !s.is_cal).map(|s| &s.event)) {
+    for ev in event_order
+        .iter()
+        .chain(symbols.iter().filter(|s| !s.is_cal).map(|s| &s.event))
+    {
         if ev.is_empty() || events.iter().any(|e| &e.name == ev) {
             continue;
         }
-        events.push(Event { name: ev.clone(), channel: events.len() as u16, cycle: event_cycle(ev) });
+        events.push(Event {
+            name: ev.clone(),
+            channel: events.len() as u16,
+            cycle: event_cycle(ev),
+        });
     }
     if events.is_empty() {
-        events.push(Event { name: "10ms".into(), channel: 0, cycle: 10 });
+        events.push(Event {
+            name: "10ms".into(),
+            channel: 0,
+            cycle: 10,
+        });
     }
     let mut compu: Vec<CompuMethod> = Vec::new();
     let mut vtabs: Vec<VerbTable> = Vec::new();
@@ -251,13 +265,22 @@ pub fn module_with_events(name: &str, symbols: &[RawSymbol], event_order: &[Stri
                 let mut table = table.clone();
                 let base = table.name.clone();
                 let mut n = 1;
-                while vtabs.iter().any(|v| v.name == table.name && v.pairs != table.pairs) {
+                while vtabs
+                    .iter()
+                    .any(|v| v.name == table.name && v.pairs != table.pairs)
+                {
                     n += 1;
                     table.name = format!("{base}_{n}");
                 }
                 let method = format!("CM_{}", table.name.trim_start_matches("VT_"));
                 if !vtabs.contains(&table) {
-                    compu.push(CompuMethod { name: method.clone(), unit: String::new(), factor: 1.0, offset: 0.0, vtab: table.name.clone() });
+                    compu.push(CompuMethod {
+                        name: method.clone(),
+                        unit: String::new(),
+                        factor: 1.0,
+                        offset: 0.0,
+                        vtab: table.name.clone(),
+                    });
                     vtabs.push(table);
                 }
                 method
@@ -268,7 +291,11 @@ pub fn module_with_events(name: &str, symbols: &[RawSymbol], event_order: &[Stri
             characteristics.push(Characteristic {
                 name: s.name.clone(),
                 description: s.name.clone(),
-                kind: if s.dims.is_empty() { "VALUE".into() } else { "VAL_BLK".into() },
+                kind: if s.dims.is_empty() {
+                    "VALUE".into()
+                } else {
+                    "VAL_BLK".into()
+                },
                 datatype: s.datatype.clone(),
                 compu: method,
                 address: s.address,
@@ -291,7 +318,11 @@ pub fn module_with_events(name: &str, symbols: &[RawSymbol], event_order: &[Stri
                 length,
                 lower,
                 upper,
-                event: if s.event.is_empty() { events[0].name.clone() } else { s.event.clone() },
+                event: if s.event.is_empty() {
+                    events[0].name.clone()
+                } else {
+                    s.event.clone()
+                },
                 dims: s.dims.clone(),
                 bit_mask: s.bit_mask,
                 symbol: s.symbol.clone(),
@@ -340,12 +371,26 @@ pub struct Generated {
     pub warnings: Vec<String>,
 }
 
-pub fn load_paths(map: Option<&Path>, elf: Option<&Path>, sym: Option<&Path>, a2l: Option<&Path>) -> Result<Module, String> {
-    generate(&Options { map, elf, sym, a2l, all: false }).map(|g| g.module)
+pub fn load_paths(
+    map: Option<&Path>,
+    elf: Option<&Path>,
+    sym: Option<&Path>,
+    a2l: Option<&Path>,
+) -> Result<Module, String> {
+    generate(&Options {
+        map,
+        elf,
+        sym,
+        a2l,
+        all: false,
+    })
+    .map(|g| g.module)
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| format!("{}: {e}", path.display()))
+    fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Names must be unique in an A2L. Statics of the same name get their source
@@ -362,30 +407,53 @@ fn make_unique(symbols: &mut [RawSymbol], warnings: &mut Vec<String>) {
                 continue;
             }
             let renamed = if pass == 0 && !s.unit.is_empty() {
-                format!("{}.{}", s.unit.replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"), s.name)
+                format!(
+                    "{}.{}",
+                    s.unit
+                        .replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"),
+                    s.name
+                )
             } else if pass == 1 {
                 format!("{}_0x{:X}", s.name, s.address)
             } else {
                 continue;
             };
-            warnings.push(format!("{}: name used more than once, listed as {renamed}", s.name));
+            warnings.push(format!(
+                "{}: name used more than once, listed as {renamed}",
+                s.name
+            ));
             s.name = renamed;
         }
     }
 }
 
 pub fn generate(opts: &Options) -> Result<Generated, String> {
-    let Options { map, elf, sym, a2l, all } = *opts;
+    let Options {
+        map,
+        elf,
+        sym,
+        a2l,
+        all,
+    } = *opts;
     if let Some(path) = a2l
-        && map.is_none() && elf.is_none() && sym.is_none() {
-            return Ok(Generated { module: Module::parse(&read(path)?)?, warnings: Vec::new() });
-        }
+        && map.is_none()
+        && elf.is_none()
+        && sym.is_none()
+    {
+        return Ok(Generated {
+            module: Module::parse(&read(path)?)?,
+            warnings: Vec::new(),
+        });
+    }
     let mut warnings = Vec::new();
     let map_info = match map {
         Some(path) => {
             let info = mapfile::parse_map(&read(path)?);
             if info.symbols.is_empty() {
-                warnings.push(format!("{}: no data symbols found; is this a GNU ld or lld map?", path.display()));
+                warnings.push(format!(
+                    "{}: no data symbols found; is this a GNU ld or lld map?",
+                    path.display()
+                ));
             }
             Some(info)
         }
@@ -395,8 +463,22 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
         Some(path) => Some(symbols_from_nm(&read(path)?)),
         None => None,
     };
-    let stem = elf.or(map).or(sym).and_then(|p| p.file_stem()).and_then(|s| s.to_str()).unwrap_or("ecu");
-    let name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    let stem = elf
+        .or(map)
+        .or(sym)
+        .and_then(|p| p.file_stem())
+        .and_then(|s| s.to_str())
+        .unwrap_or("ecu");
+    let name: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
 
     let mut module = if let Some(path) = elf {
         let info = read_elf(path, all)?;
@@ -404,25 +486,50 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
         // The ELF is the image; a map or nm listing that places a variable
         // elsewhere belongs to another link.
         let mut stale = Vec::new();
-        for (label, listed) in [("map", map_info.as_ref().map(|m| &m.symbols)), ("sym", nm.as_ref())] {
+        for (label, listed) in [
+            ("map", map_info.as_ref().map(|m| &m.symbols)),
+            ("sym", nm.as_ref()),
+        ] {
             let Some(listed) = listed else { continue };
             for v in &info.variables {
-                let symbol = v.leaves.first().map(|l| l.symbol.as_str()).unwrap_or(&v.name);
-                let same: Vec<&RawSymbol> = listed.iter().filter(|s| s.name == v.name || s.name == symbol).collect();
+                let symbol = v
+                    .leaves
+                    .first()
+                    .map(|l| l.symbol.as_str())
+                    .unwrap_or(&v.name);
+                let same: Vec<&RawSymbol> = listed
+                    .iter()
+                    .filter(|s| s.name == v.name || s.name == symbol)
+                    .collect();
                 if same.is_empty() {
                     continue;
                 }
-                let address_ok = same.iter().any(|s| mask_avr(s.address, v.address) == v.address);
-                let size_ok = same.iter().any(|s| mask_avr(s.address, v.address) == v.address && (s.size == 0 || s.size == v.size));
+                let address_ok = same
+                    .iter()
+                    .any(|s| mask_avr(s.address, v.address) == v.address);
+                let size_ok = same.iter().any(|s| {
+                    mask_avr(s.address, v.address) == v.address && (s.size == 0 || s.size == v.size)
+                });
                 if !address_ok {
-                    stale.push(format!("{} is at 0x{:X} in the ELF and 0x{:X} in the {label}", v.name, v.address, same[0].address));
+                    stale.push(format!(
+                        "{} is at 0x{:X} in the ELF and 0x{:X} in the {label}",
+                        v.name, v.address, same[0].address
+                    ));
                 } else if !size_ok {
-                    stale.push(format!("{} is {} bytes in the ELF and {} in the {label}", v.name, v.size, same[0].size));
+                    stale.push(format!(
+                        "{} is {} bytes in the ELF and {} in the {label}",
+                        v.name, v.size, same[0].size
+                    ));
                 }
             }
         }
         if !stale.is_empty() {
-            let shown = stale.iter().take(8).cloned().collect::<Vec<_>>().join("\n  ");
+            let shown = stale
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n  ");
             return Err(format!(
                 "the ELF and the map / sym file are not from the same link ({} mismatches):\n  {shown}",
                 stale.len()
@@ -431,7 +538,8 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
         if !info.annotated {
             warnings.push("no XCP_MEAS / XCP_CAL records in the ELF: every variable with debug info is listed, writable ones as MEASUREMENT, constants as CHARACTERISTIC".into());
         }
-        let mut symbols: Vec<RawSymbol> = info.variables.into_iter().flat_map(|v| v.leaves).collect();
+        let mut symbols: Vec<RawSymbol> =
+            info.variables.into_iter().flat_map(|v| v.leaves).collect();
         make_unique(&mut symbols, &mut warnings);
         let mut module = module_with_events(&name, &symbols, &info.events);
         module.little_endian = info.little_endian;
@@ -450,7 +558,10 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
         // Statics of one name sit at several addresses; keep each.
         let mut symbols: Vec<RawSymbol> = Vec::new();
         for s in parts.into_iter().flatten() {
-            match symbols.iter_mut().find(|e| e.name == s.name && e.address == s.address) {
+            match symbols
+                .iter_mut()
+                .find(|e| e.name == s.name && e.address == s.address)
+            {
                 Some(e) if e.size == 0 => {
                     e.size = s.size;
                     e.datatype = s.datatype;
@@ -489,12 +600,15 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
         let existing = Module::parse(&read(path)?)?;
         let keep_method = |compu: &str, module_compu: &mut Vec<CompuMethod>| {
             if let Some(method) = existing.compu.iter().find(|c| c.name == compu)
-                && !module_compu.iter().any(|c| c.name == compu) {
-                    module_compu.push(method.clone());
-                }
+                && !module_compu.iter().any(|c| c.name == compu)
+            {
+                module_compu.push(method.clone());
+            }
         };
         for m in &mut module.measurements {
-            let Some(prev) = existing.measurement(&m.name) else { continue };
+            let Some(prev) = existing.measurement(&m.name) else {
+                continue;
+            };
             m.description = prev.description.clone();
             m.unit = prev.unit.clone();
             if prev.compu != "NO_COMPU_METHOD" {
@@ -506,7 +620,9 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
             }
         }
         for c in &mut module.characteristics {
-            let Some(prev) = existing.characteristic(&c.name) else { continue };
+            let Some(prev) = existing.characteristic(&c.name) else {
+                continue;
+            };
             c.description = prev.description.clone();
             if prev.compu != "NO_COMPU_METHOD" {
                 c.compu = prev.compu.clone();
@@ -522,7 +638,11 @@ pub fn generate(opts: &Options) -> Result<Generated, String> {
 
 /// An AVR map lists data at 0x800000 + address; the ELF reader already masked it.
 fn mask_avr(listed: u64, elf: u64) -> u64 {
-    if listed & !0xFFFF == 0x80_0000 && elf <= 0xFFFF { listed & 0xFFFF } else { listed }
+    if listed & !0xFFFF == 0x80_0000 && elf <= 0xFFFF {
+        listed & 0xFFFF
+    } else {
+        listed
+    }
 }
 
 #[cfg(test)]
@@ -607,7 +727,11 @@ Linker script and memory map
 OUTPUT(app.elf elf32-littlearm)
 ";
         let info = parse_map(map);
-        let names: Vec<(&str, u64, u64)> = info.symbols.iter().map(|s| (s.name.as_str(), s.address, s.size)).collect();
+        let names: Vec<(&str, u64, u64)> = info
+            .symbols
+            .iter()
+            .map(|s| (s.name.as_str(), s.address, s.size))
+            .collect();
         assert_eq!(
             names,
             [
@@ -618,7 +742,14 @@ OUTPUT(app.elf elf32-littlearm)
             ]
         );
         assert_eq!(info.segments.len(), 2);
-        assert_eq!((info.segments[1].name.as_str(), info.segments[1].address, info.segments[1].writable), ("RAM", 0x2000_0000, true));
+        assert_eq!(
+            (
+                info.segments[1].name.as_str(),
+                info.segments[1].address,
+                info.segments[1].writable
+            ),
+            ("RAM", 0x2000_0000, true)
+        );
         let mut module = module_from_symbols("ecu", &info.symbols);
         module.segments = info.segments;
         let text = module.write();
@@ -642,19 +773,58 @@ OUTPUT(app.elf elf32-littlearm)
           203008           203008        2     2         main.o:(.bss.hidden)
           203008           203008        2     1                 hidden
 ";
-        let names: Vec<(String, u64, u64)> = symbols_from_map(map).into_iter().map(|s| (s.name, s.address, s.size)).collect();
-        assert_eq!(names, [("gain".to_string(), 0x203000, 4), ("hidden".to_string(), 0x203008, 2)]);
+        let names: Vec<(String, u64, u64)> = symbols_from_map(map)
+            .into_iter()
+            .map(|s| (s.name, s.address, s.size))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("gain".to_string(), 0x203000, 4),
+                ("hidden".to_string(), 0x203008, 2)
+            ]
+        );
     }
 
     #[test]
     fn arrays_bit_masks_and_events_round_trip() {
         let symbols = [
-            RawSymbol { name: "m".into(), address: 0x100, size: 12, datatype: "SWORD".into(), dims: vec![2, 3], event: "100ms".into(), ..RawSymbol::default() },
-            RawSymbol { name: "s.bit".into(), address: 0x10C, size: 1, datatype: "UBYTE".into(), bit_mask: Some(0x0E), symbol: "s".into(), symbol_offset: 4, event: "10ms".into(), ..RawSymbol::default() },
-            RawSymbol { name: "c".into(), address: 0x200, size: 16, datatype: "FLOAT32_IEEE".into(), dims: vec![4], is_cal: true, ..RawSymbol::default() },
+            RawSymbol {
+                name: "m".into(),
+                address: 0x100,
+                size: 12,
+                datatype: "SWORD".into(),
+                dims: vec![2, 3],
+                event: "100ms".into(),
+                ..RawSymbol::default()
+            },
+            RawSymbol {
+                name: "s.bit".into(),
+                address: 0x10C,
+                size: 1,
+                datatype: "UBYTE".into(),
+                bit_mask: Some(0x0E),
+                symbol: "s".into(),
+                symbol_offset: 4,
+                event: "10ms".into(),
+                ..RawSymbol::default()
+            },
+            RawSymbol {
+                name: "c".into(),
+                address: 0x200,
+                size: 16,
+                datatype: "FLOAT32_IEEE".into(),
+                dims: vec![4],
+                is_cal: true,
+                ..RawSymbol::default()
+            },
         ];
-        let module = module_with_events("ecu", &symbols, &["10ms".to_string(), "100ms".to_string()]);
-        assert_eq!((module.measurements[1].lower, module.measurements[1].upper), (0.0, 7.0));
+        let module =
+            module_with_events("ecu", &symbols, &["10ms".to_string(), "100ms".to_string()]);
+        assert_eq!(
+            (module.measurements[1].lower, module.measurements[1].upper),
+            (0.0, 7.0)
+        );
         assert_eq!(module.measurements[0].upper, 32767.0);
         let again = Module::parse(&module.write()).unwrap();
         assert_eq!(again, module);
@@ -664,12 +834,16 @@ OUTPUT(app.elf elf32-littlearm)
 
     #[test]
     fn elf_demo_types() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/build/xcp_demo");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/build/xcp_demo");
         if !path.exists() {
             return;
         }
         let symbols = symbols_from_elf(&path).unwrap_or_else(|e| panic!("{e}"));
-        let gain = symbols.iter().find(|s| s.name == "demo_gain").expect("demo_gain");
+        let gain = symbols
+            .iter()
+            .find(|s| s.name == "demo_gain")
+            .expect("demo_gain");
         assert_eq!(gain.datatype, "FLOAT32_IEEE");
         assert!(gain.is_cal);
         let counter = symbols.iter().find(|s| s.name == "demo_counter").unwrap();

@@ -40,12 +40,20 @@ pub struct Framing {
 
 impl Framing {
     /// XCP on Ethernet: LEN (u16 LE), CTR (u16 LE), no tail.
-    pub const ETHERNET: Framing = Framing { len_bytes: 2, ctr_bytes: 2, checksum: Checksum::None };
+    pub const ETHERNET: Framing = Framing {
+        len_bytes: 2,
+        ctr_bytes: 2,
+        checksum: Checksum::None,
+    };
     /// XCP on SxI, HEADER_LEN_CTR_WORD, no checksum (default for serial here:
     /// identical to the Ethernet header so one slave implementation serves both).
     pub const SXI_LEN_CTR_WORD: Framing = Framing::ETHERNET;
     /// XCP on SxI, HEADER_LEN_BYTE, no counter, byte checksum.
-    pub const SXI_LEN_BYTE_CS: Framing = Framing { len_bytes: 1, ctr_bytes: 0, checksum: Checksum::Byte };
+    pub const SXI_LEN_BYTE_CS: Framing = Framing {
+        len_bytes: 1,
+        ctr_bytes: 0,
+        checksum: Checksum::Byte,
+    };
 
     fn header_len(&self) -> usize {
         (self.len_bytes + self.ctr_bytes) as usize
@@ -90,8 +98,9 @@ impl Framing {
 }
 
 fn word_sum(data: &[u8]) -> u16 {
-    data.chunks(2)
-        .fold(0u16, |a, c| a.wrapping_add(u16::from_le_bytes([c[0], *c.get(1).unwrap_or(&0)])))
+    data.chunks(2).fold(0u16, |a, c| {
+        a.wrapping_add(u16::from_le_bytes([c[0], *c.get(1).unwrap_or(&0)]))
+    })
 }
 
 /// Incremental decoder for framed byte streams.
@@ -105,7 +114,11 @@ pub struct FrameDecoder {
 
 impl FrameDecoder {
     pub fn new(framing: Framing) -> Self {
-        Self { framing, buf: Vec::new(), checksum_errors: 0 }
+        Self {
+            framing,
+            buf: Vec::new(),
+            checksum_errors: 0,
+        }
     }
     pub fn push(&mut self, data: &[u8]) {
         self.buf.extend_from_slice(data);
@@ -132,7 +145,9 @@ impl FrameDecoder {
             let ok = match f.checksum {
                 Checksum::None => true,
                 Checksum::Byte => {
-                    let s = self.buf[..total - 1].iter().fold(0u8, |a, b| a.wrapping_add(*b));
+                    let s = self.buf[..total - 1]
+                        .iter()
+                        .fold(0u8, |a, b| a.wrapping_add(*b));
                     s == self.buf[total - 1]
                 }
                 Checksum::Word => {
@@ -157,7 +172,10 @@ impl FrameDecoder {
 }
 
 fn is_timeout(e: &io::Error) -> bool {
-    matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted)
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
 }
 
 /// Generic framed transport over any blocking byte stream with a settable read timeout.
@@ -169,7 +187,11 @@ struct StreamCore {
 
 impl StreamCore {
     fn new(framing: Framing) -> Self {
-        Self { dec: FrameDecoder::new(framing), framing, ctr: 0 }
+        Self {
+            dec: FrameDecoder::new(framing),
+            framing,
+            ctr: 0,
+        }
     }
     fn frame(&mut self, packet: &[u8]) -> Vec<u8> {
         let m = self.framing.encode(packet, self.ctr);
@@ -189,13 +211,16 @@ pub struct TcpTransport {
 
 impl TcpTransport {
     pub fn connect(addr: &str, timeout: Duration) -> io::Result<Self> {
-        let sa = addr
-            .to_socket_addrs()?
-            .next()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "address did not resolve"))?;
+        let sa = addr.to_socket_addrs()?.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "address did not resolve")
+        })?;
         let stream = TcpStream::connect_timeout(&sa, timeout)?;
         stream.set_nodelay(true)?;
-        Ok(Self { stream, core: StreamCore::new(Framing::ETHERNET), peer: addr.to_string() })
+        Ok(Self {
+            stream,
+            core: StreamCore::new(Framing::ETHERNET),
+            peer: addr.to_string(),
+        })
     }
 }
 
@@ -212,9 +237,15 @@ impl Transport for TcpTransport {
                 return Ok(Some(p));
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            self.stream.set_read_timeout(Some(left.max(Duration::from_micros(200))))?;
+            self.stream
+                .set_read_timeout(Some(left.max(Duration::from_micros(200))))?;
             match self.stream.read(&mut tmp) {
-                Ok(0) => return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "connection closed by slave")),
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "connection closed by slave",
+                    ));
+                }
                 Ok(n) => self.core.dec.push(&tmp[..n]),
                 Err(e) if is_timeout(&e) => {
                     if Instant::now() >= deadline {
@@ -242,14 +273,18 @@ pub struct UdpTransport {
 
 impl UdpTransport {
     pub fn connect(addr: &str) -> io::Result<Self> {
-        let sa = addr
-            .to_socket_addrs()?
-            .next()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "address did not resolve"))?;
+        let sa = addr.to_socket_addrs()?.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "address did not resolve")
+        })?;
         let bind = if sa.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
         let sock = UdpSocket::bind(bind)?;
         sock.connect(sa)?;
-        Ok(Self { sock, ctr: 0, pending: Default::default(), peer: addr.to_string() })
+        Ok(Self {
+            sock,
+            ctr: 0,
+            pending: Default::default(),
+            peer: addr.to_string(),
+        })
     }
 }
 
@@ -267,7 +302,8 @@ impl Transport for UdpTransport {
         let mut tmp = [0u8; 65536];
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            self.sock.set_read_timeout(Some(left.max(Duration::from_micros(200))))?;
+            self.sock
+                .set_read_timeout(Some(left.max(Duration::from_micros(200))))?;
             match self.sock.recv(&mut tmp) {
                 Ok(n) => {
                     let mut dec = FrameDecoder::new(Framing::ETHERNET);
@@ -308,7 +344,11 @@ impl SerialTransport {
             .timeout(Duration::from_millis(10))
             .open()
             .map_err(|e| io::Error::other(e.to_string()))?;
-        Ok(Self { port: p, core: StreamCore::new(framing), name: format!("{port}@{baud}") })
+        Ok(Self {
+            port: p,
+            core: StreamCore::new(framing),
+            name: format!("{port}@{baud}"),
+        })
     }
     /// Discard any stale input (e.g. boot messages printed by the target).
     pub fn flush_input(&mut self) {
@@ -358,14 +398,15 @@ pub fn list_serial_ports() -> Vec<String> {
     // Without libudev enumeration may be empty on Linux: fall back to a /dev scan.
     #[cfg(unix)]
     if v.is_empty()
-        && let Ok(rd) = std::fs::read_dir("/dev") {
-            for e in rd.flatten() {
-                let n = e.file_name().to_string_lossy().to_string();
-                if n.starts_with("ttyUSB") || n.starts_with("ttyACM") || n.starts_with("cu.usb") {
-                    v.push(format!("/dev/{n}"));
-                }
+        && let Ok(rd) = std::fs::read_dir("/dev")
+    {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("ttyUSB") || n.starts_with("ttyACM") || n.starts_with("cu.usb") {
+                v.push(format!("/dev/{n}"));
             }
         }
+    }
     v.sort();
     v
 }
@@ -406,7 +447,11 @@ impl<D: CanDriver> Transport for CanTransport<D> {
         if self.pad && data.len() < 8 {
             data.resize(8, 0);
         }
-        self.driver.send(&CanFrame { id: self.tx_id, extended: self.extended, data })
+        self.driver.send(&CanFrame {
+            id: self.tx_id,
+            extended: self.extended,
+            data,
+        })
     }
     fn recv(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
         let deadline = Instant::now() + timeout;
@@ -449,8 +494,16 @@ mod tests {
     fn sxi_checksum_roundtrip_and_resync() {
         for f in [
             Framing::SXI_LEN_BYTE_CS,
-            Framing { len_bytes: 2, ctr_bytes: 2, checksum: Checksum::Word },
-            Framing { len_bytes: 1, ctr_bytes: 1, checksum: Checksum::Word },
+            Framing {
+                len_bytes: 2,
+                ctr_bytes: 2,
+                checksum: Checksum::Word,
+            },
+            Framing {
+                len_bytes: 1,
+                ctr_bytes: 1,
+                checksum: Checksum::Word,
+            },
         ] {
             let pkt = [0xF4u8, 4, 0, 0, 0x10, 0x20, 0x30];
             let m = f.encode(&pkt, 3);

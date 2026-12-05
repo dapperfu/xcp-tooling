@@ -55,13 +55,24 @@ pub struct DaqPlan {
 impl DaqPlan {
     /// Distribute signals over DAQ lists and ODTs respecting MAX_DTO and the
     /// maximum ODT entry size.
-    pub fn build(signals: &[DaqSignal], info: &DaqInfo, max_dto: usize, big_endian: bool) -> Result<DaqPlan> {
+    pub fn build(
+        signals: &[DaqSignal],
+        info: &DaqInfo,
+        max_dto: usize,
+        big_endian: bool,
+    ) -> Result<DaqPlan> {
         let timestamps = info.timestamp_supported();
-        let ts_size = if timestamps { info.timestamp_size() as usize } else { 0 };
+        let ts_size = if timestamps {
+            info.timestamp_size() as usize
+        } else {
+            0
+        };
         let id_size = info.id_field_size();
         let max_entry = (info.max_odt_entry_size as usize).clamp(1, 255);
         if max_dto <= id_size + ts_size {
-            return Err(XcpError::Unsupported(format!("MAX_DTO {max_dto} too small for DAQ")));
+            return Err(XcpError::Unsupported(format!(
+                "MAX_DTO {max_dto} too small for DAQ"
+            )));
         }
         let mut lists: Vec<DaqListPlan> = Vec::new();
         for (si, s) in signals.iter().enumerate() {
@@ -69,10 +80,19 @@ impl DaqPlan {
                 continue;
             }
             let pre = s.prescaler.max(1);
-            let li = match lists.iter().position(|l| l.event == s.event && l.prescaler == pre) {
+            let li = match lists
+                .iter()
+                .position(|l| l.event == s.event && l.prescaler == pre)
+            {
                 Some(i) => i,
                 None => {
-                    lists.push(DaqListPlan { event: s.event, prescaler: pre, odts: vec![], first_pid: 0, signals: vec![] });
+                    lists.push(DaqListPlan {
+                        event: s.event,
+                        prescaler: pre,
+                        odts: vec![],
+                        first_pid: 0,
+                        signals: vec![],
+                    });
                     lists.len() - 1
                 }
             };
@@ -114,10 +134,16 @@ impl DaqPlan {
         }
         let total_odts: usize = lists.iter().map(|l| l.odts.len()).sum();
         if info.id_field_type() == 0 && total_odts > 0xFC {
-            return Err(XcpError::Unsupported(format!("{total_odts} ODTs exceed the absolute PID range")));
+            return Err(XcpError::Unsupported(format!(
+                "{total_odts} ODTs exceed the absolute PID range"
+            )));
         }
         if info.max_daq != 0 && lists.len() > info.max_daq as usize {
-            return Err(XcpError::Unsupported(format!("{} DAQ lists needed, slave supports {}", lists.len(), info.max_daq)));
+            return Err(XcpError::Unsupported(format!(
+                "{} DAQ lists needed, slave supports {}",
+                lists.len(),
+                info.max_daq
+            )));
         }
         Ok(DaqPlan {
             signals: signals.to_vec(),
@@ -212,14 +238,25 @@ impl DaqDecoder {
             .lists
             .iter()
             .map(|l| ListState {
-                bufs: l.signals.iter().map(|&s| (s, vec![0u8; plan.signals[s].size])).collect(),
+                bufs: l
+                    .signals
+                    .iter()
+                    .map(|&s| (s, vec![0u8; plan.signals[s].size]))
+                    .collect(),
                 next_odt: 0,
                 ts: None,
                 last_raw_ts: 0,
                 ts_high: 0,
             })
             .collect();
-        Self { plan, states, ts_base: None, unknown_packets: 0, dropped_cycles: 0, cycles: 0 }
+        Self {
+            plan,
+            states,
+            ts_base: None,
+            unknown_packets: 0,
+            dropped_cycles: 0,
+            cycles: 0,
+        }
     }
 
     pub fn plan(&self) -> &DaqPlan {
@@ -227,7 +264,11 @@ impl DaqDecoder {
     }
 
     fn u16_at(&self, b: &[u8]) -> u16 {
-        if self.plan.big_endian { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) }
+        if self.plan.big_endian {
+            u16::from_be_bytes([b[0], b[1]])
+        } else {
+            u16::from_le_bytes([b[0], b[1]])
+        }
     }
 
     /// Locate (list, odt, payload offset) for a packet.
@@ -250,7 +291,11 @@ impl DaqDecoder {
                     _ => (self.u16_at(p.get(2..4)?) as usize, 4),
                 };
                 let l = self.plan.lists.get(daq)?;
-                if (p[0] as usize) < l.odts.len() { Some((daq, p[0] as usize, off)) } else { None }
+                if (p[0] as usize) < l.odts.len() {
+                    Some((daq, p[0] as usize, off))
+                } else {
+                    None
+                }
             }
         }
     }
@@ -319,7 +364,11 @@ impl DaqDecoder {
             st.next_odt = 0;
             self.cycles += 1;
             for &s in &list.signals {
-                out.push(DaqSample { id: self.plan.signals[s].id, timestamp: st.ts, data: st.bufs[&s].clone() });
+                out.push(DaqSample {
+                    id: self.plan.signals[s].id,
+                    timestamp: st.ts,
+                    data: st.bufs[&s].clone(),
+                });
             }
         }
     }
@@ -343,22 +392,41 @@ mod tests {
         }
     }
     fn sig(id: usize, addr: u32, size: usize, event: u16) -> DaqSignal {
-        DaqSignal { id, addr, ext: 0, size, event, prescaler: 1 }
+        DaqSignal {
+            id,
+            addr,
+            ext: 0,
+            size,
+            event,
+            prescaler: 1,
+        }
     }
 
     #[test]
     fn plan_packs_odts_and_splits_lists_by_event() {
         // MAX_DTO 8, ts 4 bytes: ODT0 holds 3 bytes, later ODTs 7.
-        let s = vec![sig(10, 0x100, 2, 0), sig(11, 0x200, 4, 0), sig(12, 0x300, 1, 0), sig(13, 0x400, 4, 1)];
+        let s = vec![
+            sig(10, 0x100, 2, 0),
+            sig(11, 0x200, 4, 0),
+            sig(12, 0x300, 1, 0),
+            sig(13, 0x400, 4, 1),
+        ];
         let p = DaqPlan::build(&s, &info(true), 8, false).unwrap();
         assert_eq!(p.lists.len(), 2);
         let l0 = &p.lists[0];
         assert_eq!(l0.odts.len(), 2);
         assert_eq!(l0.odts[0].len(), 1); // u16 only (u32 does not fit after ts)
-        assert_eq!(l0.odts[1].iter().map(|e| e.size).collect::<Vec<_>>(), vec![4, 1]);
+        assert_eq!(
+            l0.odts[1].iter().map(|e| e.size).collect::<Vec<_>>(),
+            vec![4, 1]
+        );
         assert_eq!(p.lists[1].event, 1);
         // 4 byte scalar with only 3 bytes after the timestamp: split 3 + 1.
-        let sizes: Vec<Vec<u8>> = p.lists[1].odts.iter().map(|o| o.iter().map(|e| e.size).collect()).collect();
+        let sizes: Vec<Vec<u8>> = p.lists[1]
+            .odts
+            .iter()
+            .map(|o| o.iter().map(|e| e.size).collect())
+            .collect();
         assert_eq!(sizes, vec![vec![3], vec![1]]);
     }
 
@@ -366,7 +434,11 @@ mod tests {
     fn plan_splits_large_arrays() {
         let s = vec![sig(1, 0x1000, 20, 0)];
         let p = DaqPlan::build(&s, &info(false), 8, false).unwrap();
-        let sizes: Vec<Vec<u8>> = p.lists[0].odts.iter().map(|o| o.iter().map(|e| e.size).collect()).collect();
+        let sizes: Vec<Vec<u8>> = p.lists[0]
+            .odts
+            .iter()
+            .map(|o| o.iter().map(|e| e.size).collect())
+            .collect();
         assert_eq!(sizes, vec![vec![7], vec![7], vec![6]]);
         assert_eq!(p.lists[0].odts[2][0].addr, 0x1000 + 14);
     }
@@ -382,7 +454,14 @@ mod tests {
         assert!(out.is_empty());
         d.decode(&[6, 1, 2, 3, 4], &mut out);
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0], DaqSample { id: 10, timestamp: Some(0.0), data: vec![0x34, 0x12] });
+        assert_eq!(
+            out[0],
+            DaqSample {
+                id: 10,
+                timestamp: Some(0.0),
+                data: vec![0x34, 0x12]
+            }
+        );
         assert_eq!(out[1].data, vec![1, 2, 3, 4]);
         out.clear();
         d.decode(&[5, 0x20, 0x4E, 0, 0, 1, 0], &mut out); // ts=20000 -> +10ms
@@ -405,7 +484,14 @@ mod tests {
         let mut d = DaqDecoder::new(p);
         let mut out = vec![];
         d.decode(&[0, 1, 0xAB, 0xCD], &mut out);
-        assert_eq!(out, vec![DaqSample { id: 2, timestamp: None, data: vec![0xAB, 0xCD] }]);
+        assert_eq!(
+            out,
+            vec![DaqSample {
+                id: 2,
+                timestamp: None,
+                data: vec![0xAB, 0xCD]
+            }]
+        );
     }
 
     #[test]

@@ -8,8 +8,8 @@ use crate::transport::{FrameDecoder, Framing, Transport};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const BASE: u32 = 0x2000_0000;
@@ -41,7 +41,12 @@ pub struct MockConfig {
 
 impl Default for MockConfig {
     fn default() -> Self {
-        Self { max_cto: 64, max_dto: 64, big_endian: false, timestamps: true }
+        Self {
+            max_cto: 64,
+            max_dto: 64,
+            big_endian: false,
+            timestamps: true,
+        }
     }
 }
 
@@ -132,7 +137,10 @@ impl MockSlave {
         self.put(ADDR_COUNTER, &(self.ticks as u32).to_le_bytes());
         if enable {
             self.set_f32(ADDR_SINE, (gain * phase.sin() + offset) as f32);
-            self.put(ADDR_COSINE, &(gain * (phase * 0.5).cos() + offset).to_le_bytes());
+            self.put(
+                ADDR_COSINE,
+                &(gain * (phase * 0.5).cos() + offset).to_le_bytes(),
+            );
         }
         self.put(ADDR_RAMP, &((self.ticks % 1000) as u16).to_le_bytes());
         let st = self.off(ADDR_STATE);
@@ -146,17 +154,33 @@ impl MockSlave {
     }
 
     fn u16(&self, b: &[u8]) -> u16 {
-        if self.be() { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) }
+        if self.be() {
+            u16::from_be_bytes([b[0], b[1]])
+        } else {
+            u16::from_le_bytes([b[0], b[1]])
+        }
     }
     fn u32(&self, b: &[u8]) -> u32 {
         let a = [b[0], b[1], b[2], b[3]];
-        if self.be() { u32::from_be_bytes(a) } else { u32::from_le_bytes(a) }
+        if self.be() {
+            u32::from_be_bytes(a)
+        } else {
+            u32::from_le_bytes(a)
+        }
     }
     fn w16(&self, v: u16) -> [u8; 2] {
-        if self.be() { v.to_be_bytes() } else { v.to_le_bytes() }
+        if self.be() {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
     }
     fn w32(&self, v: u32) -> [u8; 4] {
-        if self.be() { v.to_be_bytes() } else { v.to_le_bytes() }
+        if self.be() {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
     }
     fn valid(&self, addr: u32, len: usize) -> bool {
         addr >= BASE && (addr - BASE) as usize + len <= self.mem.len()
@@ -182,7 +206,16 @@ impl MockSlave {
                 self.connected = true;
                 self.lists.clear();
                 let d = self.w16(self.cfg.max_dto);
-                vec![0xFF, 0x05, self.be() as u8, self.cfg.max_cto, d[0], d[1], 0x01, 0x01]
+                vec![
+                    0xFF,
+                    0x05,
+                    self.be() as u8,
+                    self.cfg.max_cto,
+                    d[0],
+                    d[1],
+                    0x01,
+                    0x01,
+                ]
             }
             cmd::DISCONNECT => {
                 self.connected = false;
@@ -287,7 +320,13 @@ impl MockSlave {
             }
             cmd::ALLOC_DAQ if need(4) => {
                 let n = self.u16(&c[2..4]) as usize;
-                self.lists = vec![DaqList { prescaler: 1, ..Default::default() }; n];
+                self.lists = vec![
+                    DaqList {
+                        prescaler: 1,
+                        ..Default::default()
+                    };
+                    n
+                ];
                 vec![0xFF]
             }
             cmd::ALLOC_ODT if need(5) => {
@@ -302,7 +341,11 @@ impl MockSlave {
             }
             cmd::ALLOC_ODT_ENTRY if need(6) => {
                 let d = self.u16(&c[2..4]) as usize;
-                match self.lists.get_mut(d).and_then(|l| l.odts.get_mut(c[4] as usize)) {
+                match self
+                    .lists
+                    .get_mut(d)
+                    .and_then(|l| l.odts.get_mut(c[4] as usize))
+                {
                     Some(o) => {
                         *o = vec![(0, 0); c[5] as usize];
                         vec![0xFF]
@@ -331,7 +374,12 @@ impl MockSlave {
                     return Self::err(0x24);
                 }
                 let (d, o, e) = self.ptr;
-                match self.lists.get_mut(d).and_then(|l| l.odts.get_mut(o)).and_then(|o| o.get_mut(e)) {
+                match self
+                    .lists
+                    .get_mut(d)
+                    .and_then(|l| l.odts.get_mut(o))
+                    .and_then(|o| o.get_mut(e))
+                {
                     Some(entry) => {
                         *entry = (addr, size);
                         self.ptr.2 += 1;
@@ -446,7 +494,11 @@ impl MockSlave {
                 }
             }
             cmd::GET_SEGMENT_MODE => {
-                if c.get(2).copied().unwrap_or(1) != 0 { Self::err(0x22) } else { ok(&[0]) }
+                if c.get(2).copied().unwrap_or(1) != 0 {
+                    Self::err(0x22)
+                } else {
+                    ok(&[0])
+                }
             }
             cmd::COPY_CAL_PAGE => ok(&[]),
             cmd::CLEAR_DAQ_LIST => ok(&[]),
@@ -514,7 +566,12 @@ pub struct MockTransport {
 
 impl MockTransport {
     pub fn new(cfg: MockConfig) -> Self {
-        Self { slave: MockSlave::new(cfg), queue: VecDeque::new(), start: Instant::now(), ticks_done: 0 }
+        Self {
+            slave: MockSlave::new(cfg),
+            queue: VecDeque::new(),
+            start: Instant::now(),
+            ticks_done: 0,
+        }
     }
     fn advance(&mut self) {
         let due = (self.start.elapsed().as_micros() / TICK.as_micros()) as u64;
@@ -580,7 +637,11 @@ impl MockTcpServer {
                 }
             }
         });
-        Ok(Self { addr, stop, thread: Some(thread) })
+        Ok(Self {
+            addr,
+            stop,
+            thread: Some(thread),
+        })
     }
 }
 
@@ -607,7 +668,11 @@ fn serve(mut stream: std::net::TcpStream, cfg: MockConfig, stop: &AtomicBool) ->
         match stream.read(&mut buf) {
             Ok(0) => return Ok(()),
             Ok(n) => dec.push(&buf[..n]),
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
             Err(e) => return Err(e),
         }
         let mut out = Vec::new();

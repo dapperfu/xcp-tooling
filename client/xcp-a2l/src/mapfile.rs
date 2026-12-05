@@ -21,7 +21,11 @@ pub fn parse_map(text: &str) -> MapInfo {
         let t: Vec<&str> = l.split_whitespace().collect();
         t.first() == Some(&"VMA") && t.contains(&"Symbol")
     });
-    if lld { parse_lld(text) } else { parse_gnu(text) }
+    if lld {
+        parse_lld(text)
+    } else {
+        parse_gnu(text)
+    }
 }
 
 fn parse_gnu(text: &str) -> MapInfo {
@@ -33,7 +37,11 @@ fn parse_gnu(text: &str) -> MapInfo {
     }
     let mut info = MapInfo::default();
     // A map without the section headers is taken as layout lines only.
-    let mut part = if text.contains("Linker script and memory map") { Part::Preamble } else { Part::Layout };
+    let mut part = if text.contains("Linker script and memory map") {
+        Part::Preamble
+    } else {
+        Part::Layout
+    };
     // Input section whose address is on the next line.
     let mut wrapped: Option<String> = None;
     // Input section the following symbol lines belong to.
@@ -52,7 +60,11 @@ fn parse_gnu(text: &str) -> MapInfo {
         match part {
             Part::Preamble => {}
             Part::Memory => {
-                if tokens.len() >= 3 && is_hex(tokens[1]) && is_hex(tokens[2]) && tokens[0] != "*default*" {
+                if tokens.len() >= 3
+                    && is_hex(tokens[1])
+                    && is_hex(tokens[2])
+                    && tokens[0] != "*default*"
+                {
                     let attrs = tokens.get(3).copied().unwrap_or("");
                     info.segments.push(MemorySegment {
                         name: tokens[0].to_string(),
@@ -75,17 +87,34 @@ fn parse_gnu(text: &str) -> MapInfo {
                     if let Some(name) = wrapped.take() {
                         // ` .bss.name\n   0xADDR 0xSIZE file.o`
                         if tokens.len() >= 2 && is_hex(tokens[1]) {
-                            section_symbol(&mut info.symbols, &name, parse_hex(tokens[0]), parse_hex(tokens[1]));
+                            section_symbol(
+                                &mut info.symbols,
+                                &name,
+                                parse_hex(tokens[0]),
+                                parse_hex(tokens[1]),
+                            );
                             input = Some(name);
                             continue;
                         }
                     }
-                    if tokens.len() == 2 && is_ident(tokens[1]) && input.as_deref().is_some_and(is_data_section) {
+                    if tokens.len() == 2
+                        && is_ident(tokens[1])
+                        && input.as_deref().is_some_and(is_data_section)
+                    {
                         // `   0xADDR   symbol`
                         push_symbol(&mut info.symbols, tokens[1], parse_hex(tokens[0]), 0);
-                    } else if tokens.len() == 3 && is_hex(tokens[1]) && is_ident(tokens[2]) && input.is_none() {
+                    } else if tokens.len() == 3
+                        && is_hex(tokens[1])
+                        && is_ident(tokens[2])
+                        && input.is_none()
+                    {
                         // `0xADDR 0xSIZE symbol`, the hand-written short form.
-                        push_symbol(&mut info.symbols, tokens[2], parse_hex(tokens[0]), parse_hex(tokens[1]));
+                        push_symbol(
+                            &mut info.symbols,
+                            tokens[2],
+                            parse_hex(tokens[0]),
+                            parse_hex(tokens[1]),
+                        );
                     }
                     continue;
                 }
@@ -100,7 +129,12 @@ fn parse_gnu(text: &str) -> MapInfo {
                         wrapped = Some(tokens[0].to_string());
                         input = None;
                     } else if tokens.len() >= 3 && is_hex(tokens[1]) && is_hex(tokens[2]) {
-                        section_symbol(&mut info.symbols, tokens[0], parse_hex(tokens[1]), parse_hex(tokens[2]));
+                        section_symbol(
+                            &mut info.symbols,
+                            tokens[0],
+                            parse_hex(tokens[1]),
+                            parse_hex(tokens[2]),
+                        );
                         input = Some(tokens[0].to_string());
                     }
                 }
@@ -127,14 +161,20 @@ fn parse_lld(text: &str) -> MapInfo {
         let rest = rest.strip_prefix(' ').unwrap_or(rest);
         let indent = rest.len() - rest.trim_start().len();
         let item = rest.trim();
-        let (Ok(address), Ok(size)) = (u64::from_str_radix(fields[0], 16), u64::from_str_radix(fields[2], 16)) else {
+        let (Ok(address), Ok(size)) = (
+            u64::from_str_radix(fields[0], 16),
+            u64::from_str_radix(fields[2], 16),
+        ) else {
             continue;
         };
         if indent < 8 {
             data = false;
         } else if indent < 16 {
             // `file.o:(.data.name)`
-            let section = item.rsplit_once(":(").map(|(_, s)| s.trim_end_matches(')')).unwrap_or(item);
+            let section = item
+                .rsplit_once(":(")
+                .map(|(_, s)| s.trim_end_matches(')'))
+                .unwrap_or(item);
             data = is_data_section(section);
         } else if data && is_ident(item) {
             push_symbol(&mut info.symbols, item, address, size);
@@ -159,8 +199,31 @@ const DATA_PREFIXES: [&str; 12] = [
 ];
 
 const CODE_PREFIXES: [&str; 26] = [
-    ".text", ".init", ".fini", ".plt", ".vectors", ".isr_vector", ".literal", ".iram", ".glue", ".vfp11", ".ARM", ".eh_frame",
-    ".debug", ".comment", ".stab", ".note", ".gnu", ".rel", ".dyn", ".hash", ".interp", ".got", ".jcr", ".ctors", ".dtors",
+    ".text",
+    ".init",
+    ".fini",
+    ".plt",
+    ".vectors",
+    ".isr_vector",
+    ".literal",
+    ".iram",
+    ".glue",
+    ".vfp11",
+    ".ARM",
+    ".eh_frame",
+    ".debug",
+    ".comment",
+    ".stab",
+    ".note",
+    ".gnu",
+    ".rel",
+    ".dyn",
+    ".hash",
+    ".interp",
+    ".got",
+    ".jcr",
+    ".ctors",
+    ".dtors",
     ".preinit_array",
 ];
 
@@ -175,7 +238,9 @@ fn section_symbol(out: &mut Vec<RawSymbol>, section: &str, address: u64, size: u
     if size == 0 || section.starts_with(".rodata.str") || section.starts_with(".rodata.cst") {
         return;
     }
-    let Some(name) = DATA_PREFIXES.iter().find_map(|p| section.strip_prefix(p)) else { return };
+    let Some(name) = DATA_PREFIXES.iter().find_map(|p| section.strip_prefix(p)) else {
+        return;
+    };
     // Function-local statics: `.bss.name.1234`.
     let name = match name.rsplit_once('.') {
         Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => head,
@@ -190,7 +255,10 @@ fn push_symbol(out: &mut Vec<RawSymbol>, name: &str, address: u64, size: u64) {
     if address == 0 || !is_ident(name) {
         return;
     }
-    if let Some(existing) = out.iter_mut().find(|s| s.name == name && s.address == address) {
+    if let Some(existing) = out
+        .iter_mut()
+        .find(|s| s.name == name && s.address == address)
+    {
         if existing.size == 0 {
             existing.size = size;
             existing.datatype = datatype_for_size(size);
@@ -210,7 +278,9 @@ fn push_symbol(out: &mut Vec<RawSymbol>, name: &str, address: u64, size: u64) {
 fn is_ident(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
         _ => false,
     }
 }
@@ -228,7 +298,8 @@ pub fn symbols_from_nm(text: &str) -> Vec<RawSymbol> {
 }
 
 fn is_hex(s: &str) -> bool {
-    s.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    s.strip_prefix("0x")
+        .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn parse_hex(s: &str) -> u64 {

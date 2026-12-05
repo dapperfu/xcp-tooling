@@ -1,4 +1,7 @@
-use crate::{Characteristic, CompuMethod, Event, Measurement, MemorySegment, Module, VerbTable, datatype_size};
+use crate::{
+    Characteristic, CompuMethod, Event, Measurement, MemorySegment, Module, VerbTable,
+    datatype_size,
+};
 
 pub fn tokenize(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -33,7 +36,11 @@ pub fn tokenize(text: &str) -> Vec<String> {
                 i += 1;
             }
             i = i.min(b.len());
-            out.push(String::from_utf8_lossy(&b[start..i]).replace("\\\"", "\"").replace("\\\\", "\\"));
+            out.push(
+                String::from_utf8_lossy(&b[start..i])
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\"),
+            );
             i = (i + 1).min(b.len());
             continue;
         }
@@ -90,7 +97,10 @@ impl Extra {
             "MATRIX_DIM" => {
                 *k += 1;
                 self.dims.clear();
-                while *k < body.len() && body[*k].bytes().all(|b| b.is_ascii_digit()) && !body[*k].is_empty() {
+                while *k < body.len()
+                    && body[*k].bytes().all(|b| b.is_ascii_digit())
+                    && !body[*k].is_empty()
+                {
                     self.dims.push(body[*k].parse().unwrap_or(1));
                     *k += 1;
                 }
@@ -134,16 +144,32 @@ pub fn parse_a2l(text: &str) -> Result<Module, String> {
     };
     let mut layouts = Vec::new();
     walk(&tokens, &mut module, &mut layouts);
-    if module.measurements.is_empty() && module.characteristics.is_empty() && module.compu.is_empty() {
+    if module.measurements.is_empty()
+        && module.characteristics.is_empty()
+        && module.compu.is_empty()
+    {
         return Err("no MEASUREMENT, CHARACTERISTIC, or COMPU_METHOD in A2L".into());
     }
     for m in &mut module.measurements {
         // `#3` is the channel of a FIXED_EVENT_LIST read before the events.
-        if let Some(channel) = m.event.strip_prefix('#').and_then(|c| c.parse::<u16>().ok()) {
-            m.event = module.events.iter().find(|e| e.channel == channel).map(|e| e.name.clone()).unwrap_or_default();
+        if let Some(channel) = m
+            .event
+            .strip_prefix('#')
+            .and_then(|c| c.parse::<u16>().ok())
+        {
+            m.event = module
+                .events
+                .iter()
+                .find(|e| e.channel == channel)
+                .map(|e| e.name.clone())
+                .unwrap_or_default();
         }
         if m.event.is_empty() {
-            m.event = module.events.first().map(|e| e.name.clone()).unwrap_or_else(|| "10ms".into());
+            m.event = module
+                .events
+                .first()
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| "10ms".into());
         }
     }
     Ok(module)
@@ -163,13 +189,24 @@ fn walk(tokens: &[String], module: &mut Module, layouts: &mut Vec<(String, Strin
     }
 }
 
-fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut Vec<(String, String)>) {
+fn apply_block(
+    kind: &str,
+    body: &[String],
+    module: &mut Module,
+    layouts: &mut Vec<(String, String)>,
+) {
     match kind {
         "MOD_COMMON" => {
-            if body.iter().any(|t| t == "MSB_LAST" || t == "BYTE_ORDER_MSB_LAST") {
+            if body
+                .iter()
+                .any(|t| t == "MSB_LAST" || t == "BYTE_ORDER_MSB_LAST")
+            {
                 module.little_endian = true;
             }
-            if body.iter().any(|t| t == "MSB_FIRST" || t == "BYTE_ORDER_MSB_FIRST") {
+            if body
+                .iter()
+                .any(|t| t == "MSB_FIRST" || t == "BYTE_ORDER_MSB_FIRST")
+            {
                 module.little_endian = false;
             }
         }
@@ -177,11 +214,17 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
             let mut factor = 1.0;
             let mut offset = 0.0;
             if let Some(p) = body.iter().position(|t| t == "COEFFS_LINEAR")
-                && p + 2 < body.len() {
-                    factor = parse_num(&body[p + 1]);
-                    offset = parse_num(&body[p + 2]);
-                }
-            let vtab = body.iter().position(|t| t == "COMPU_TAB_REF").and_then(|p| body.get(p + 1)).cloned().unwrap_or_default();
+                && p + 2 < body.len()
+            {
+                factor = parse_num(&body[p + 1]);
+                offset = parse_num(&body[p + 2]);
+            }
+            let vtab = body
+                .iter()
+                .position(|t| t == "COMPU_TAB_REF")
+                .and_then(|p| body.get(p + 1))
+                .cloned()
+                .unwrap_or_default();
             module.compu.push(CompuMethod {
                 name: body[0].clone(),
                 unit: body[4].clone(),
@@ -191,8 +234,17 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
             });
         }
         "COMPU_VTAB" if body.len() >= 4 => {
-            let pairs = body[4..].as_chunks::<2>().0.iter().take(parse_num(&body[3]) as usize).map(|p| (parse_num(&p[0]) as i64, p[1].clone())).collect();
-            module.vtabs.push(VerbTable { name: body[0].clone(), pairs });
+            let pairs = body[4..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .take(parse_num(&body[3]) as usize)
+                .map(|p| (parse_num(&p[0]) as i64, p[1].clone()))
+                .collect();
+            module.vtabs.push(VerbTable {
+                name: body[0].clone(),
+                pairs,
+            });
         }
         "MEMORY_SEGMENT" if body.len() >= 7 => {
             module.segments.push(MemorySegment {
@@ -209,7 +261,18 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
                 .iter()
                 .find(|t| {
                     let t = t.as_str();
-                    t.contains("FLOAT") || matches!(t, "UBYTE" | "SBYTE" | "UWORD" | "SWORD" | "ULONG" | "SLONG" | "A_UINT64" | "A_INT64")
+                    t.contains("FLOAT")
+                        || matches!(
+                            t,
+                            "UBYTE"
+                                | "SBYTE"
+                                | "UWORD"
+                                | "SWORD"
+                                | "ULONG"
+                                | "SLONG"
+                                | "A_UINT64"
+                                | "A_INT64"
+                        )
                 })
                 .cloned()
                 .unwrap_or_else(|| "UBYTE".into());
@@ -226,7 +289,10 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
                 if body[k] == "ECU_ADDRESS" && k + 1 < body.len() {
                     address = parse_addr(&body[k + 1]);
                     k += 2;
-                } else if body[k] == "FIXED_EVENT_LIST" && k + 2 < body.len() && body[k + 1] == "EVENT" {
+                } else if body[k] == "FIXED_EVENT_LIST"
+                    && k + 2 < body.len()
+                    && body[k + 1] == "EVENT"
+                {
                     event = format!("#{}", parse_num(&body[k + 2]) as u16);
                     k += 3;
                 } else if extra.take(body, &mut k) {
@@ -259,7 +325,10 @@ fn apply_block(kind: &str, body: &[String], module: &mut Module, layouts: &mut V
         }
         "CHARACTERISTIC" if body.len() >= 9 => {
             let layout = &body[4];
-            let found = layouts.iter().find(|(n, _)| n == layout).map(|(_, t)| t.clone());
+            let found = layouts
+                .iter()
+                .find(|(n, _)| n == layout)
+                .map(|(_, t)| t.clone());
             let datatype = found.unwrap_or_else(|| "FLOAT32_IEEE".into());
             let mut extra = Extra::default();
             let mut k = 9;

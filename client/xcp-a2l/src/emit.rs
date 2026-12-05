@@ -2,7 +2,11 @@ use crate::{Module, datatype_size};
 
 /// A2L number: integers in full, everything else in exponent form.
 fn num(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 { format!("{v:.0}") } else { format!("{v:e}") }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:e}")
+    }
 }
 
 fn text(s: &str) -> String {
@@ -10,16 +14,31 @@ fn text(s: &str) -> String {
 }
 
 fn dims(d: &[usize]) -> String {
-    d.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
+    d.iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn write_a2l(module: &Module) -> String {
     let mut out = String::new();
     out.push_str("ASAP2_VERSION 1 71\n");
-    out.push_str(&format!("/begin PROJECT {} \"{}\"\n", module.name, text(&module.description)));
-    out.push_str(&format!("  /begin MODULE {} \"{}\"\n", module.name, text(&module.description)));
+    out.push_str(&format!(
+        "/begin PROJECT {} \"{}\"\n",
+        module.name,
+        text(&module.description)
+    ));
+    out.push_str(&format!(
+        "  /begin MODULE {} \"{}\"\n",
+        module.name,
+        text(&module.description)
+    ));
     out.push_str("    /begin MOD_COMMON \"\"\n");
-    out.push_str(if module.little_endian { "      BYTE_ORDER MSB_LAST\n" } else { "      BYTE_ORDER MSB_FIRST\n" });
+    out.push_str(if module.little_endian {
+        "      BYTE_ORDER MSB_LAST\n"
+    } else {
+        "      BYTE_ORDER MSB_FIRST\n"
+    });
     out.push_str("    /end MOD_COMMON\n");
     if !module.segments.is_empty() {
         out.push_str("    /begin MOD_PAR \"\"\n");
@@ -66,7 +85,11 @@ pub fn write_a2l(module: &Module) -> String {
         }
     }
     for table in &module.vtabs {
-        out.push_str(&format!("    /begin COMPU_VTAB {} \"\" TAB_VERB {}\n", table.name, table.pairs.len()));
+        out.push_str(&format!(
+            "    /begin COMPU_VTAB {} \"\" TAB_VERB {}\n",
+            table.name,
+            table.pairs.len()
+        ));
         for (value, label) in &table.pairs {
             out.push_str(&format!("      {value} \"{}\"\n", text(label)));
         }
@@ -110,7 +133,11 @@ pub fn write_a2l(module: &Module) -> String {
             out.push_str(&format!("      BIT_MASK 0x{mask:X}\n"));
         }
         if !m.symbol.is_empty() {
-            out.push_str(&format!("      SYMBOL_LINK \"{}\" {}\n", text(&m.symbol), m.symbol_offset));
+            out.push_str(&format!(
+                "      SYMBOL_LINK \"{}\" {}\n",
+                text(&m.symbol),
+                m.symbol_offset
+            ));
         }
         if let Some(ev) = module.events.iter().find(|e| e.name == m.event) {
             out.push_str(&format!(
@@ -139,7 +166,11 @@ pub fn write_a2l(module: &Module) -> String {
             out.push_str(&format!("      BIT_MASK 0x{mask:X}\n"));
         }
         if !c.symbol.is_empty() {
-            out.push_str(&format!("      SYMBOL_LINK \"{}\" {}\n", text(&c.symbol), c.symbol_offset));
+            out.push_str(&format!(
+                "      SYMBOL_LINK \"{}\" {}\n",
+                text(&c.symbol),
+                c.symbol_offset
+            ));
         }
         out.push_str("    /end CHARACTERISTIC\n");
     }

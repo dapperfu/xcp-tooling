@@ -12,6 +12,8 @@ pub mod socketcan;
 pub mod transport;
 
 pub use daq::{DaqDecoder, DaqPlan, DaqSample, DaqSignal};
-pub use master::{cmd, ConnectInfo, DaqEventInfo, DaqInfo, XcpError, XcpMaster};
+pub use master::{ConnectInfo, DaqEventInfo, DaqInfo, XcpError, XcpMaster, cmd};
 pub use socketcan::SocketCan;
-pub use transport::{CanTransport, Framing, SerialTransport, TcpTransport, Transport, UdpTransport};
+pub use transport::{
+    CanTransport, Framing, SerialTransport, TcpTransport, Transport, UdpTransport,
+};

@@ -39,7 +39,11 @@ pub struct ElfInfo {
 }
 
 pub fn symbols_from_elf(path: &Path) -> Result<Vec<RawSymbol>, String> {
-    Ok(read_elf(path, false)?.variables.into_iter().flat_map(|v| v.leaves).collect())
+    Ok(read_elf(path, false)?
+        .variables
+        .into_iter()
+        .flat_map(|v| v.leaves)
+        .collect())
 }
 
 /// Read every variable. With `all` false and annotations present, only the
@@ -47,10 +51,17 @@ pub fn symbols_from_elf(path: &Path) -> Result<Vec<RawSymbol>, String> {
 pub fn read_elf(path: &Path, all: bool) -> Result<ElfInfo, String> {
     let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let file = object::File::parse(&*data).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut info = ElfInfo { little_endian: file.is_little_endian(), ..ElfInfo::default() };
+    let mut info = ElfInfo {
+        little_endian: file.is_little_endian(),
+        ..ElfInfo::default()
+    };
     let target = Target::of(&file);
     let ranges = data_ranges(&file);
-    let in_data = |addr: u64, size: u64| ranges.iter().find(|r| addr >= r.start && addr + size.max(1) <= r.end);
+    let in_data = |addr: u64, size: u64| {
+        ranges
+            .iter()
+            .find(|r| addr >= r.start && addr + size.max(1) <= r.end)
+    };
 
     // 1. Symbol table objects.
     let mut vars: BTreeMap<u64, Found> = BTreeMap::new();
@@ -127,16 +138,27 @@ pub fn read_elf(path: &Path, all: bool) -> Result<ElfInfo, String> {
             None if info.annotated && !all => continue,
             // Without DWARF for it this is toolchain or library data.
             None if has_dwarf && found.ty.is_none() => continue,
-            None => (in_data(address, found.size).map(|r| r.read_only).unwrap_or(false), String::new()),
+            None => (
+                in_data(address, found.size)
+                    .map(|r| r.read_only)
+                    .unwrap_or(false),
+                String::new(),
+            ),
         };
         if !target.addressable(address) {
-            info.warnings.push(format!("{}: 0x{address:X} is not in data memory, skipped", found.name));
+            info.warnings.push(format!(
+                "{}: 0x{address:X} is not in data memory, skipped",
+                found.name
+            ));
             continue;
         }
         let ty = match found.ty {
             Some(ty) => ty,
             None => {
-                info.warnings.push(format!("{}: no DWARF type, guessed from its size of {} bytes", found.name, found.size));
+                info.warnings.push(format!(
+                    "{}: no DWARF type, guessed from its size of {} bytes",
+                    found.name, found.size
+                ));
                 guess_type(found.size)
             }
         };
@@ -149,15 +171,34 @@ pub fn read_elf(path: &Path, all: bool) -> Result<ElfInfo, String> {
             symbol: found.symbol.clone(),
             ..RawSymbol::default()
         };
-        expand(&found.name, 0, &ty, None, &base, &mut leaves, &mut info.warnings);
+        expand(
+            &found.name,
+            0,
+            &ty,
+            None,
+            &base,
+            &mut leaves,
+            &mut info.warnings,
+        );
         if leaves.is_empty() {
-            info.warnings.push(format!("{}: type has no scalar members, skipped", found.name));
+            info.warnings.push(format!(
+                "{}: type has no scalar members, skipped",
+                found.name
+            ));
             continue;
         }
-        info.variables.push(Variable { name: found.name, address: target.xcp_address(address), size: found.size, leaves });
+        info.variables.push(Variable {
+            name: found.name,
+            address: target.xcp_address(address),
+            size: found.size,
+            leaves,
+        });
     }
     if !has_dwarf {
-        info.warnings.push("ELF has no DWARF (.debug_info): types are guessed from symbol sizes; compile with -g".into());
+        info.warnings.push(
+            "ELF has no DWARF (.debug_info): types are guessed from symbol sizes; compile with -g"
+                .into(),
+        );
     }
     Ok(info)
 }
@@ -175,15 +216,30 @@ struct Found {
 /// GCC names function-local statics `name.1234`.
 fn strip_local_suffix(name: &str) -> &str {
     match name.rsplit_once('.') {
-        Some((head, tail)) if !head.is_empty() && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => head,
+        Some((head, tail))
+            if !head.is_empty() && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            head
+        }
         _ => name,
     }
 }
 
 fn guess_type(size: u64) -> Ty {
     match size {
-        1 | 2 | 4 | 8 => Ty::Scalar { datatype: datatype_for_size(size), size, is_bool: false },
-        _ => Ty::Array { elem: Box::new(Ty::Scalar { datatype: "UBYTE".into(), size: 1, is_bool: false }), dims: vec![size] },
+        1 | 2 | 4 | 8 => Ty::Scalar {
+            datatype: datatype_for_size(size),
+            size,
+            is_bool: false,
+        },
+        _ => Ty::Array {
+            elem: Box::new(Ty::Scalar {
+                datatype: "UBYTE".into(),
+                size: 1,
+                is_bool: false,
+            }),
+            dims: vec![size],
+        },
     }
 }
 
@@ -207,12 +263,20 @@ impl Target {
             _ if file.is_64() => 8,
             _ => 4,
         };
-        Target { pointer, little_endian: file.is_little_endian(), avr }
+        Target {
+            pointer,
+            little_endian: file.is_little_endian(),
+            avr,
+        }
     }
 
     /// ELF address of a data pointer read from target memory.
     fn data_address(&self, pointer: u64) -> u64 {
-        if self.avr { pointer | AVR_DATA } else { pointer }
+        if self.avr {
+            pointer | AVR_DATA
+        } else {
+            pointer
+        }
     }
 
     /// Address the XCP slave uses for an ELF address.
@@ -266,11 +330,17 @@ fn data_ranges(file: &object::File) -> Vec<DataRange> {
             }
             _ => match section.kind() {
                 object::SectionKind::Data | object::SectionKind::UninitializedData => false,
-                object::SectionKind::ReadOnlyData | object::SectionKind::ReadOnlyDataWithRel => true,
+                object::SectionKind::ReadOnlyData | object::SectionKind::ReadOnlyDataWithRel => {
+                    true
+                }
                 _ => continue,
             },
         };
-        out.push(DataRange { start: section.address(), end: section.address() + section.size(), read_only });
+        out.push(DataRange {
+            start: section.address(),
+            end: section.address() + section.size(),
+            read_only,
+        });
     }
     out
 }
@@ -300,8 +370,10 @@ fn annotation_records(file: &object::File, target: &Target) -> Vec<Record> {
     let stride = addr_off + ptr;
     let mut out = Vec::new();
     for rec in bytes.chunks_exact(stride) {
-        let name = read_cstr(file, target.data_address(target.uint(&rec[..ptr]))).unwrap_or_default();
-        let event = read_cstr(file, target.data_address(target.uint(&rec[ptr..ptr * 2]))).unwrap_or_default();
+        let name =
+            read_cstr(file, target.data_address(target.uint(&rec[..ptr]))).unwrap_or_default();
+        let event = read_cstr(file, target.data_address(target.uint(&rec[ptr..ptr * 2])))
+            .unwrap_or_default();
         if name.is_empty() {
             continue;
         }
@@ -318,8 +390,13 @@ fn annotation_records(file: &object::File, target: &Target) -> Vec<Record> {
 
 /// A position-independent image keeps the record pointers in `.rela.dyn`.
 fn apply_dynamic_relocations(file: &object::File, base: u64, bytes: &mut [u8], target: &Target) {
-    let Some(relocations) = file.dynamic_relocations() else { return };
-    let dynamic: HashMap<usize, u64> = file.dynamic_symbols().map(|s| (s.index().0, s.address())).collect();
+    let Some(relocations) = file.dynamic_relocations() else {
+        return;
+    };
+    let dynamic: HashMap<usize, u64> = file
+        .dynamic_symbols()
+        .map(|s| (s.index().0, s.address()))
+        .collect();
     for (offset, rel) in relocations {
         if rel.has_implicit_addend() || offset < base {
             continue;
@@ -334,7 +411,11 @@ fn apply_dynamic_relocations(file: &object::File, base: u64, bytes: &mut [u8], t
         };
         let value = symbol.wrapping_add(rel.addend() as u64);
         for i in 0..target.pointer {
-            let shift = if target.little_endian { i } else { target.pointer - 1 - i };
+            let shift = if target.little_endian {
+                i
+            } else {
+                target.pointer - 1 - i
+            };
             bytes[at + i] = (value >> (8 * shift)) as u8;
         }
     }
@@ -346,7 +427,9 @@ fn read_cstr(file: &object::File, addr: u64) -> Option<String> {
         if start == 0 || addr < start {
             continue;
         }
-        let Ok(data) = section.uncompressed_data() else { continue };
+        let Ok(data) = section.uncompressed_data() else {
+            continue;
+        };
         if addr >= start + data.len() as u64 {
             continue;
         }
@@ -372,23 +455,46 @@ impl DebugSections {
                 .map(Cow::into_owned)
                 .unwrap_or_default())
         };
-        let sections = gimli::DwarfSections::load(load).unwrap_or_else(|_| gimli::DwarfSections::load(|_| Ok::<_, gimli::Error>(Vec::new())).unwrap());
+        let sections = gimli::DwarfSections::load(load).unwrap_or_else(|_| {
+            gimli::DwarfSections::load(|_| Ok::<_, gimli::Error>(Vec::new())).unwrap()
+        });
         DebugSections { sections }
     }
 
     fn dwarf(&self, little_endian: bool) -> gimli::Dwarf<Reader<'_>> {
-        let endian = if little_endian { RunTimeEndian::Little } else { RunTimeEndian::Big };
+        let endian = if little_endian {
+            RunTimeEndian::Little
+        } else {
+            RunTimeEndian::Big
+        };
         self.sections.borrow(|s| EndianSlice::new(s, endian))
     }
 }
 
 #[derive(Clone, Debug)]
 enum Ty {
-    Scalar { datatype: String, size: u64, is_bool: bool },
-    Enum { datatype: String, size: u64, name: String, pairs: Vec<(i64, String)> },
-    Array { elem: Box<Ty>, dims: Vec<u64> },
-    Record { size: u64, members: Vec<Member> },
-    Opaque { size: u64 },
+    Scalar {
+        datatype: String,
+        size: u64,
+        is_bool: bool,
+    },
+    Enum {
+        datatype: String,
+        size: u64,
+        name: String,
+        pairs: Vec<(i64, String)>,
+    },
+    Array {
+        elem: Box<Ty>,
+        dims: Vec<u64>,
+    },
+    Record {
+        size: u64,
+        members: Vec<Member>,
+    },
+    Opaque {
+        size: u64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -403,7 +509,10 @@ struct Member {
 impl Ty {
     fn size(&self) -> u64 {
         match self {
-            Ty::Scalar { size, .. } | Ty::Enum { size, .. } | Ty::Record { size, .. } | Ty::Opaque { size } => *size,
+            Ty::Scalar { size, .. }
+            | Ty::Enum { size, .. }
+            | Ty::Record { size, .. }
+            | Ty::Opaque { size } => *size,
             Ty::Array { elem, dims } => elem.size() * dims.iter().product::<u64>(),
         }
     }
@@ -431,7 +540,11 @@ impl<'a> Types<'a> {
                 units.push(unit);
             }
         }
-        Types { dwarf, units, little_endian }
+        Types {
+            dwarf,
+            units,
+            little_endian,
+        }
     }
 
     fn string(&self, ui: usize, value: Option<AttributeValue<Reader<'a>>>) -> Option<String> {
@@ -440,12 +553,18 @@ impl<'a> Types<'a> {
     }
 
     /// Unit and offset a reference attribute points at.
-    fn follow(&self, ui: usize, value: Option<AttributeValue<Reader<'a>>>) -> Option<(usize, UnitOffset)> {
+    fn follow(
+        &self,
+        ui: usize,
+        value: Option<AttributeValue<Reader<'a>>>,
+    ) -> Option<(usize, UnitOffset)> {
         match value? {
             AttributeValue::UnitRef(off) => Some((ui, off)),
-            AttributeValue::DebugInfoRef(off) => {
-                self.units.iter().enumerate().find_map(|(i, u)| off.to_unit_offset(&u.header).map(|o| (i, o)))
-            }
+            AttributeValue::DebugInfoRef(off) => self
+                .units
+                .iter()
+                .enumerate()
+                .find_map(|(i, u)| off.to_unit_offset(&u.header).map(|o| (i, o))),
             _ => None,
         }
     }
@@ -456,8 +575,15 @@ impl<'a> Types<'a> {
             .units
             .iter()
             .map(|unit| {
-                let name = unit.name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string()
+                let name = unit
+                    .name
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                Path::new(&name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string()
             })
             .collect();
         for (ui, unit) in self.units.iter().enumerate() {
@@ -467,30 +593,48 @@ impl<'a> Types<'a> {
                 if entry.tag() != gimli::DW_TAG_variable {
                     continue;
                 }
-                let Some(address) = self.static_address(unit, entry.attr_value(gimli::DW_AT_location)) else {
+                let Some(address) =
+                    self.static_address(unit, entry.attr_value(gimli::DW_AT_location))
+                else {
                     continue;
                 };
                 // A definition may point at its declaration for name and type.
                 let mut name = self.string(ui, entry.attr_value(gimli::DW_AT_name));
                 let mut ty = self.follow(ui, entry.attr_value(gimli::DW_AT_type));
-                let origin = entry.attr_value(gimli::DW_AT_specification).or_else(|| entry.attr_value(gimli::DW_AT_abstract_origin));
+                let origin = entry
+                    .attr_value(gimli::DW_AT_specification)
+                    .or_else(|| entry.attr_value(gimli::DW_AT_abstract_origin));
                 if let Some((oi, off)) = self.follow(ui, origin)
-                    && let Ok(decl) = self.units[oi].entry(off) {
-                        // With LTO the definition sits in an artificial unit.
-                        unit_name = &unit_names[oi];
-                        name = name.or_else(|| self.string(oi, decl.attr_value(gimli::DW_AT_name)));
-                        ty = ty.or_else(|| self.follow(oi, decl.attr_value(gimli::DW_AT_type)));
-                    }
-                let (Some(name), Some((ti, toff))) = (name, ty) else { continue };
-                out.push(DwarfVariable { name, unit: unit_name.clone(), address, ty: self.resolve(ti, toff, 0) });
+                    && let Ok(decl) = self.units[oi].entry(off)
+                {
+                    // With LTO the definition sits in an artificial unit.
+                    unit_name = &unit_names[oi];
+                    name = name.or_else(|| self.string(oi, decl.attr_value(gimli::DW_AT_name)));
+                    ty = ty.or_else(|| self.follow(oi, decl.attr_value(gimli::DW_AT_type)));
+                }
+                let (Some(name), Some((ti, toff))) = (name, ty) else {
+                    continue;
+                };
+                out.push(DwarfVariable {
+                    name,
+                    unit: unit_name.clone(),
+                    address,
+                    ty: self.resolve(ti, toff, 0),
+                });
             }
         }
         out
     }
 
     /// `DW_OP_addr` / `DW_OP_addrx` as the whole location expression.
-    fn static_address(&self, unit: &gimli::Unit<Reader<'a>>, value: Option<AttributeValue<Reader<'a>>>) -> Option<u64> {
-        let AttributeValue::Exprloc(expr) = value? else { return None };
+    fn static_address(
+        &self,
+        unit: &gimli::Unit<Reader<'a>>,
+        value: Option<AttributeValue<Reader<'a>>>,
+    ) -> Option<u64> {
+        let AttributeValue::Exprloc(expr) = value? else {
+            return None;
+        };
         let mut ops = expr.operations(unit.encoding());
         let address = match ops.next().ok()?? {
             Operation::Address { address } => address,
@@ -502,11 +646,15 @@ impl<'a> Types<'a> {
 
     fn resolve(&self, ui: usize, off: UnitOffset, depth: u32) -> Ty {
         let unit = &self.units[ui];
-        let Ok(entry) = unit.entry(off) else { return Ty::Opaque { size: 0 } };
+        let Ok(entry) = unit.entry(off) else {
+            return Ty::Opaque { size: 0 };
+        };
         if depth > MAX_TYPE_DEPTH {
             return Ty::Opaque { size: 0 };
         }
-        let byte_size = entry.attr_value(gimli::DW_AT_byte_size).and_then(|a| a.udata_value());
+        let byte_size = entry
+            .attr_value(gimli::DW_AT_byte_size)
+            .and_then(|a| a.udata_value());
         let inner = |this: &Self| match this.follow(ui, entry.attr_value(gimli::DW_AT_type)) {
             Some((ti, toff)) => this.resolve(ti, toff, depth + 1),
             None => Ty::Opaque { size: 0 },
@@ -514,9 +662,21 @@ impl<'a> Types<'a> {
         match entry.tag() {
             // `typedef enum { .. } mode_t;` names the enumeration.
             gimli::DW_TAG_typedef => match inner(self) {
-                Ty::Enum { datatype, size, name, pairs } if name.is_empty() => {
-                    let name = self.string(ui, entry.attr_value(gimli::DW_AT_name)).unwrap_or_default();
-                    Ty::Enum { datatype, size, name, pairs }
+                Ty::Enum {
+                    datatype,
+                    size,
+                    name,
+                    pairs,
+                } if name.is_empty() => {
+                    let name = self
+                        .string(ui, entry.attr_value(gimli::DW_AT_name))
+                        .unwrap_or_default();
+                    Ty::Enum {
+                        datatype,
+                        size,
+                        name,
+                        pairs,
+                    }
                 }
                 ty => ty,
             },
@@ -531,7 +691,11 @@ impl<'a> Types<'a> {
                     _ => gimli::DW_ATE_unsigned,
                 };
                 match scalar_datatype(encoding, size) {
-                    Some(datatype) => Ty::Scalar { datatype: datatype.into(), size, is_bool: encoding == gimli::DW_ATE_boolean },
+                    Some(datatype) => Ty::Scalar {
+                        datatype: datatype.into(),
+                        size,
+                        is_bool: encoding == gimli::DW_ATE_boolean,
+                    },
                     None => Ty::Opaque { size },
                 }
             }
@@ -541,7 +705,11 @@ impl<'a> Types<'a> {
             | gimli::DW_TAG_ptr_to_member_type => {
                 let size = byte_size.unwrap_or(unit.encoding().address_size as u64);
                 match scalar_datatype(gimli::DW_ATE_unsigned, size) {
-                    Some(datatype) => Ty::Scalar { datatype: datatype.into(), size, is_bool: false },
+                    Some(datatype) => Ty::Scalar {
+                        datatype: datatype.into(),
+                        size,
+                        is_bool: false,
+                    },
                     None => Ty::Opaque { size },
                 }
             }
@@ -552,8 +720,13 @@ impl<'a> Types<'a> {
                         return;
                     }
                     let value = child.attr_value(gimli::DW_AT_const_value);
-                    let value = value.as_ref().and_then(|v| v.sdata_value().or_else(|| v.udata_value().map(|u| u as i64)));
-                    if let (Some(label), Some(value)) = (self.string(ui, child.attr_value(gimli::DW_AT_name)), value) {
+                    let value = value.as_ref().and_then(|v| {
+                        v.sdata_value()
+                            .or_else(|| v.udata_value().map(|u| u as i64))
+                    });
+                    if let (Some(label), Some(value)) =
+                        (self.string(ui, child.attr_value(gimli::DW_AT_name)), value)
+                    {
                         pairs.push((value, label));
                     }
                 });
@@ -565,7 +738,14 @@ impl<'a> Types<'a> {
                 let signed = pairs.iter().any(|p| p.0 < 0);
                 let datatype = match underlying {
                     Some((datatype, usize_)) if usize_ == size => datatype,
-                    _ => match scalar_datatype(if signed { gimli::DW_ATE_signed } else { gimli::DW_ATE_unsigned }, size) {
+                    _ => match scalar_datatype(
+                        if signed {
+                            gimli::DW_ATE_signed
+                        } else {
+                            gimli::DW_ATE_unsigned
+                        },
+                        size,
+                    ) {
                         Some(d) => d.to_string(),
                         None => return Ty::Opaque { size },
                     },
@@ -574,14 +754,26 @@ impl<'a> Types<'a> {
                 // unsigned: bring the values into the range of the datatype.
                 let bits = size * 8;
                 if bits < 64 {
-                    let is_signed = matches!(datatype.as_str(), "SBYTE" | "SWORD" | "SLONG" | "A_INT64");
+                    let is_signed =
+                        matches!(datatype.as_str(), "SBYTE" | "SWORD" | "SLONG" | "A_INT64");
                     for pair in &mut pairs {
                         let raw = (pair.0 as u64) & ((1u64 << bits) - 1);
-                        pair.0 = if is_signed && raw >> (bits - 1) == 1 { raw as i64 - (1i64 << bits) } else { raw as i64 };
+                        pair.0 = if is_signed && raw >> (bits - 1) == 1 {
+                            raw as i64 - (1i64 << bits)
+                        } else {
+                            raw as i64
+                        };
                     }
                 }
-                let name = self.string(ui, entry.attr_value(gimli::DW_AT_name)).unwrap_or_default();
-                Ty::Enum { datatype, size, name, pairs }
+                let name = self
+                    .string(ui, entry.attr_value(gimli::DW_AT_name))
+                    .unwrap_or_default();
+                Ty::Enum {
+                    datatype,
+                    size,
+                    name,
+                    pairs,
+                }
             }
             gimli::DW_TAG_array_type => {
                 let mut dims = Vec::new();
@@ -589,31 +781,49 @@ impl<'a> Types<'a> {
                     if child.tag() != gimli::DW_TAG_subrange_type {
                         return;
                     }
-                    let count = child.attr_value(gimli::DW_AT_count).and_then(|a| a.udata_value());
-                    let upper = child.attr_value(gimli::DW_AT_upper_bound).and_then(|a| a.sdata_value().or_else(|| a.udata_value().map(|u| u as i64)));
+                    let count = child
+                        .attr_value(gimli::DW_AT_count)
+                        .and_then(|a| a.udata_value());
+                    let upper = child.attr_value(gimli::DW_AT_upper_bound).and_then(|a| {
+                        a.sdata_value()
+                            .or_else(|| a.udata_value().map(|u| u as i64))
+                    });
                     dims.push(count.or(upper.map(|u| (u + 1).max(0) as u64)).unwrap_or(0));
                 });
                 if dims.is_empty() {
                     dims.push(0);
                 }
                 match inner(self) {
-                    Ty::Array { elem, dims: inner_dims } => {
+                    Ty::Array {
+                        elem,
+                        dims: inner_dims,
+                    } => {
                         dims.extend(inner_dims);
                         Ty::Array { elem, dims }
                     }
-                    elem => Ty::Array { elem: Box::new(elem), dims },
+                    elem => Ty::Array {
+                        elem: Box::new(elem),
+                        dims,
+                    },
                 }
             }
             gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type | gimli::DW_TAG_union_type => {
                 let mut members = Vec::new();
                 self.children(ui, off, |child| {
-                    if child.tag() != gimli::DW_TAG_member && child.tag() != gimli::DW_TAG_inheritance {
+                    if child.tag() != gimli::DW_TAG_member
+                        && child.tag() != gimli::DW_TAG_inheritance
+                    {
                         return;
                     }
-                    if child.attr_value(gimli::DW_AT_external).is_some() || child.attr_value(gimli::DW_AT_declaration).is_some() {
+                    if child.attr_value(gimli::DW_AT_external).is_some()
+                        || child.attr_value(gimli::DW_AT_declaration).is_some()
+                    {
                         return;
                     }
-                    let Some((ti, toff)) = self.follow(ui, child.attr_value(gimli::DW_AT_type)) else { return };
+                    let Some((ti, toff)) = self.follow(ui, child.attr_value(gimli::DW_AT_type))
+                    else {
+                        return;
+                    };
                     let ty = self.resolve(ti, toff, depth + 1);
                     let mut offset = match child.attr_value(gimli::DW_AT_data_member_location) {
                         // DWARF 2/3 write the offset as `DW_OP_plus_uconst n`.
@@ -629,23 +839,42 @@ impl<'a> Types<'a> {
                         None => 0,
                     };
                     let mut bits = None;
-                    if let Some(width) = child.attr_value(gimli::DW_AT_bit_size).and_then(|a| a.udata_value()) {
-                        let storage = child.attr_value(gimli::DW_AT_byte_size).and_then(|a| a.udata_value()).unwrap_or(ty.size());
+                    if let Some(width) = child
+                        .attr_value(gimli::DW_AT_bit_size)
+                        .and_then(|a| a.udata_value())
+                    {
+                        let storage = child
+                            .attr_value(gimli::DW_AT_byte_size)
+                            .and_then(|a| a.udata_value())
+                            .unwrap_or(ty.size());
                         let storage_bits = storage * 8;
                         if storage_bits == 0 || width == 0 || width > storage_bits {
                             return;
                         }
-                        if let Some(bit) = child.attr_value(gimli::DW_AT_data_bit_offset).and_then(|a| a.udata_value()) {
+                        if let Some(bit) = child
+                            .attr_value(gimli::DW_AT_data_bit_offset)
+                            .and_then(|a| a.udata_value())
+                        {
                             // DWARF 4+: bit offset from the start of the structure.
                             offset = bit / storage_bits * storage;
                             let within = bit % storage_bits;
                             if within + width > storage_bits {
                                 return;
                             }
-                            bits = Some((if self.little_endian { within } else { storage_bits - within - width }, width));
+                            bits = Some((
+                                if self.little_endian {
+                                    within
+                                } else {
+                                    storage_bits - within - width
+                                },
+                                width,
+                            ));
                         } else {
                             // DWARF 2/3: offset from the most significant bit of the storage unit.
-                            let from_msb = child.attr_value(gimli::DW_AT_bit_offset).and_then(|a| a.udata_value()).unwrap_or(0);
+                            let from_msb = child
+                                .attr_value(gimli::DW_AT_bit_offset)
+                                .and_then(|a| a.udata_value())
+                                .unwrap_or(0);
                             if from_msb + width > storage_bits {
                                 return;
                             }
@@ -655,19 +884,37 @@ impl<'a> Types<'a> {
                     let name = if child.tag() == gimli::DW_TAG_inheritance {
                         String::new()
                     } else {
-                        self.string(ui, child.attr_value(gimli::DW_AT_name)).unwrap_or_default()
+                        self.string(ui, child.attr_value(gimli::DW_AT_name))
+                            .unwrap_or_default()
                     };
-                    members.push(Member { name, offset, ty, bits });
+                    members.push(Member {
+                        name,
+                        offset,
+                        ty,
+                        bits,
+                    });
                 });
-                Ty::Record { size: byte_size.unwrap_or(0), members }
+                Ty::Record {
+                    size: byte_size.unwrap_or(0),
+                    members,
+                }
             }
-            _ => Ty::Opaque { size: byte_size.unwrap_or(0) },
+            _ => Ty::Opaque {
+                size: byte_size.unwrap_or(0),
+            },
         }
     }
 
-    fn children(&self, ui: usize, off: UnitOffset, mut each: impl FnMut(&gimli::DebuggingInformationEntry<Reader<'a>>)) {
+    fn children(
+        &self,
+        ui: usize,
+        off: UnitOffset,
+        mut each: impl FnMut(&gimli::DebuggingInformationEntry<Reader<'a>>),
+    ) {
         let unit = &self.units[ui];
-        let Ok(mut tree) = unit.entries_tree(Some(off)) else { return };
+        let Ok(mut tree) = unit.entries_tree(Some(off)) else {
+            return;
+        };
         let Ok(root) = tree.root() else { return };
         let mut children = root.children();
         while let Ok(Some(node)) = children.next() {
@@ -695,7 +942,15 @@ fn scalar_datatype(encoding: gimli::DwAte, size: u64) -> Option<&'static str> {
 }
 
 /// Flatten a type into A2L objects named `var`, `var.member`, `var[2].member`.
-fn expand(name: &str, offset: u64, ty: &Ty, bits: Option<(u64, u64)>, base: &RawSymbol, out: &mut Vec<RawSymbol>, warnings: &mut Vec<String>) {
+fn expand(
+    name: &str,
+    offset: u64,
+    ty: &Ty,
+    bits: Option<(u64, u64)>,
+    base: &RawSymbol,
+    out: &mut Vec<RawSymbol>,
+    warnings: &mut Vec<String>,
+) {
     let leaf = |datatype: &str, size: u64, dims: &[u64]| RawSymbol {
         name: name.to_string(),
         address: base.address + offset,
@@ -707,16 +962,32 @@ fn expand(name: &str, offset: u64, ty: &Ty, bits: Option<(u64, u64)>, base: &Raw
         ..base.clone()
     };
     match ty {
-        Ty::Scalar { datatype, size, is_bool } => {
+        Ty::Scalar {
+            datatype,
+            size,
+            is_bool,
+        } => {
             let mut s = leaf(datatype, *size, &[]);
             s.is_bool = *is_bool;
             out.push(s);
         }
-        Ty::Enum { datatype, size, name: enum_name, pairs } => {
+        Ty::Enum {
+            datatype,
+            size,
+            name: enum_name,
+            pairs,
+        } => {
             let mut s = leaf(datatype, *size, &[]);
             if !pairs.is_empty() {
-                let label = if enum_name.is_empty() { name } else { enum_name };
-                s.vtab = Some(VerbTable { name: format!("VT_{}", sanitize(label)), pairs: pairs.clone() });
+                let label = if enum_name.is_empty() {
+                    name
+                } else {
+                    enum_name
+                };
+                s.vtab = Some(VerbTable {
+                    name: format!("VT_{}", sanitize(label)),
+                    pairs: pairs.clone(),
+                });
             }
             out.push(s);
         }
@@ -727,16 +998,32 @@ fn expand(name: &str, offset: u64, ty: &Ty, bits: Option<(u64, u64)>, base: &Raw
                 return;
             }
             match elem.as_ref() {
-                Ty::Scalar { datatype, size, is_bool } => {
+                Ty::Scalar {
+                    datatype,
+                    size,
+                    is_bool,
+                } => {
                     let mut s = leaf(datatype, *size, dims);
                     s.is_bool = *is_bool;
                     out.push(s);
                 }
-                Ty::Enum { datatype, size, name: enum_name, pairs } => {
+                Ty::Enum {
+                    datatype,
+                    size,
+                    name: enum_name,
+                    pairs,
+                } => {
                     let mut s = leaf(datatype, *size, dims);
                     if !pairs.is_empty() {
-                        let label = if enum_name.is_empty() { name } else { enum_name };
-                        s.vtab = Some(VerbTable { name: format!("VT_{}", sanitize(label)), pairs: pairs.clone() });
+                        let label = if enum_name.is_empty() {
+                            name
+                        } else {
+                            enum_name
+                        };
+                        s.vtab = Some(VerbTable {
+                            name: format!("VT_{}", sanitize(label)),
+                            pairs: pairs.clone(),
+                        });
                     }
                     out.push(s);
                 }
@@ -753,7 +1040,15 @@ fn expand(name: &str, offset: u64, ty: &Ty, bits: Option<(u64, u64)>, base: &Raw
                             index.push_str(&format!("[{}]", rest / stride));
                             rest %= stride;
                         }
-                        expand(&format!("{name}{index}"), offset + i * size, elem, None, base, out, warnings);
+                        expand(
+                            &format!("{name}{index}"),
+                            offset + i * size,
+                            elem,
+                            None,
+                            base,
+                            out,
+                            warnings,
+                        );
                     }
                 }
                 _ => warnings.push(format!("{name}: array of an unsupported type, skipped")),
@@ -761,17 +1056,39 @@ fn expand(name: &str, offset: u64, ty: &Ty, bits: Option<(u64, u64)>, base: &Raw
         }
         Ty::Record { members, .. } => {
             for m in members {
-                let child = if m.name.is_empty() { name.to_string() } else { format!("{name}.{}", m.name) };
+                let child = if m.name.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{name}.{}", m.name)
+                };
                 if m.bits.is_some() && !matches!(m.ty, Ty::Scalar { .. } | Ty::Enum { .. }) {
                     continue;
                 }
-                expand(&child, offset + m.offset, &m.ty, m.bits, base, out, warnings);
+                expand(
+                    &child,
+                    offset + m.offset,
+                    &m.ty,
+                    m.bits,
+                    base,
+                    out,
+                    warnings,
+                );
             }
         }
-        Ty::Opaque { size } => warnings.push(format!("{name}: unsupported type of {size} bytes, skipped")),
+        Ty::Opaque { size } => {
+            warnings.push(format!("{name}: unsupported type of {size} bytes, skipped"))
+        }
     }
 }
 
 fn sanitize(name: &str) -> String {
-    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }

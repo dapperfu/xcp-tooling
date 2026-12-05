@@ -14,9 +14,18 @@ use xcp_proto::transport::{CanTransport, Framing, SerialTransport, TcpTransport,
 use xcp_proto::{SocketCan, XcpMaster};
 
 enum Command {
-    Connect { kind: String, target: String, module: Box<Module> },
-    Start { selected: Vec<usize> },
-    Write { index: usize, text: String },
+    Connect {
+        kind: String,
+        target: String,
+        module: Box<Module>,
+    },
+    Start {
+        selected: Vec<usize>,
+    },
+    Write {
+        index: usize,
+        text: String,
+    },
     Disconnect,
 }
 
@@ -113,7 +122,13 @@ fn main() -> eframe::Result {
     let worker_shared = Arc::clone(&shared);
     thread::spawn(move || worker(rx, worker_shared));
     let app = XcpApp {
-        dock: DockState::new(vec![Tab::Connect, Tab::Measure, Tab::Calibrate, Tab::Daq, Tab::Log]),
+        dock: DockState::new(vec![
+            Tab::Connect,
+            Tab::Measure,
+            Tab::Calibrate,
+            Tab::Daq,
+            Tab::Log,
+        ]),
         shared,
         tx,
         kind: "Simulator".into(),
@@ -155,28 +170,47 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
     });
     ui.text_edit_singleline(&mut app.target);
     if ui.button("Open A2L or MAP").clicked()
-        && let Some(path) = rfd::FileDialog::new().pick_file() {
-            let path_s = path.display().to_string();
-            let loaded = if path_s.ends_with(".map") || path_s.ends_with(".sym") {
-                xcp_a2l::load_paths(path_s.ends_with(".map").then_some(path.as_path()), None, path_s.ends_with(".sym").then_some(path.as_path()), None)
-            } else {
-                xcp_a2l::load_paths(None, None, None, Some(path.as_path()))
-            };
-            match loaded {
-                Ok(module) => {
-                    app.selected = vec![true; module.measurements.len()];
-                    app.cal_text.clear();
-                    let mut g = app.shared.lock().unwrap();
-                    g.log(format!("loaded {} measurements from {path_s}", module.measurements.len()));
-                    g.module = Some(module);
-                }
-                Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
+        && let Some(path) = rfd::FileDialog::new().pick_file()
+    {
+        let path_s = path.display().to_string();
+        let loaded = if path_s.ends_with(".map") || path_s.ends_with(".sym") {
+            xcp_a2l::load_paths(
+                path_s.ends_with(".map").then_some(path.as_path()),
+                None,
+                path_s.ends_with(".sym").then_some(path.as_path()),
+                None,
+            )
+        } else {
+            xcp_a2l::load_paths(None, None, None, Some(path.as_path()))
+        };
+        match loaded {
+            Ok(module) => {
+                app.selected = vec![true; module.measurements.len()];
+                app.cal_text.clear();
+                let mut g = app.shared.lock().unwrap();
+                g.log(format!(
+                    "loaded {} measurements from {path_s}",
+                    module.measurements.len()
+                ));
+                g.module = Some(module);
             }
+            Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
         }
+    }
     if ui.button("Connect").clicked() {
-        let module = app.shared.lock().unwrap().module.clone().unwrap_or_else(simulator_module);
+        let module = app
+            .shared
+            .lock()
+            .unwrap()
+            .module
+            .clone()
+            .unwrap_or_else(simulator_module);
         app.selected = vec![true; module.measurements.len()];
-        let _ = app.tx.send(Command::Connect { kind: app.kind.clone(), target: app.target.clone(), module: Box::new(module) });
+        let _ = app.tx.send(Command::Connect {
+            kind: app.kind.clone(),
+            target: app.target.clone(),
+            module: Box::new(module),
+        });
     }
     if ui.button("Disconnect").clicked() {
         let _ = app.tx.send(Command::Disconnect);
@@ -194,22 +228,30 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
     }
     ui.horizontal(|ui| {
         if ui.button("Start DAQ").clicked() {
-            let selected: Vec<usize> = app.selected.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+            let selected: Vec<usize> = app
+                .selected
+                .iter()
+                .enumerate()
+                .filter(|(_, on)| **on)
+                .map(|(i, _)| i)
+                .collect();
             let _ = app.tx.send(Command::Start { selected });
         }
     });
-    egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
-        for (i, m) in module.measurements.iter().enumerate() {
-            let value = app.shared.lock().unwrap().values.get(&i).copied();
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut app.selected[i], &m.name);
-                ui.label(format!("0x{:08X} {}", m.address, m.datatype));
-                if let Some(v) = value {
-                    ui.label(format!("{v:.4} {}", m.unit));
-                }
-            });
-        }
-    });
+    egui::ScrollArea::vertical()
+        .max_height(160.0)
+        .show(ui, |ui| {
+            for (i, m) in module.measurements.iter().enumerate() {
+                let value = app.shared.lock().unwrap().values.get(&i).copied();
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut app.selected[i], &m.name);
+                    ui.label(format!("0x{:08X} {}", m.address, m.datatype));
+                    if let Some(v) = value {
+                        ui.label(format!("{v:.4} {}", m.unit));
+                    }
+                });
+            }
+        });
     let samples = app.shared.lock().unwrap().samples.clone();
     Plot::new("meas").height(280.0).show(ui, |plot| {
         for (i, m) in module.measurements.iter().enumerate() {
@@ -224,7 +266,14 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
 }
 
 fn cal_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
-    let chars: Vec<Characteristic> = app.shared.lock().unwrap().module.as_ref().map(|m| m.characteristics.clone()).unwrap_or_default();
+    let chars: Vec<Characteristic> = app
+        .shared
+        .lock()
+        .unwrap()
+        .module
+        .as_ref()
+        .map(|m| m.characteristics.clone())
+        .unwrap_or_default();
     if chars.is_empty() {
         ui.label("No characteristics in the A2L.");
         return;
@@ -235,11 +284,17 @@ fn cal_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
             ui.label(format!("{} ({})", c.name, c.datatype));
             ui.text_edit_singleline(text);
             if ui.button("Write").clicked() {
-                let _ = app.tx.send(Command::Write { index: i, text: text.clone() });
+                let _ = app.tx.send(Command::Write {
+                    index: i,
+                    text: text.clone(),
+                });
             }
         });
         if c.length > datatype_size(&c.datatype) {
-            ui.label(format!("array of {} bytes at 0x{:08X}; the value writes the first element", c.length, c.address));
+            ui.label(format!(
+                "array of {} bytes at 0x{:08X}; the value writes the first element",
+                c.length, c.address
+            ));
         }
     }
 }
@@ -285,15 +340,21 @@ fn simulator_module() -> Module {
 
 fn open_transport(kind: &str, target: &str) -> Result<Box<dyn Transport>, String> {
     match kind {
-        "TCP" => TcpTransport::connect(target, Duration::from_secs(2)).map(|t| Box::new(t) as Box<dyn Transport>).map_err(|e| e.to_string()),
-        "Serial" => {
-            SerialTransport::open(target, 115200, Framing::SXI_LEN_CTR_WORD)
-                .map(|t| Box::new(t) as Box<dyn Transport>)
-                .map_err(|e| e.to_string())
-        }
+        "TCP" => TcpTransport::connect(target, Duration::from_secs(2))
+            .map(|t| Box::new(t) as Box<dyn Transport>)
+            .map_err(|e| e.to_string()),
+        "Serial" => SerialTransport::open(target, 115200, Framing::SXI_LEN_CTR_WORD)
+            .map(|t| Box::new(t) as Box<dyn Transport>)
+            .map_err(|e| e.to_string()),
         "SocketCAN" => {
             let driver = SocketCan::open(target).map_err(|e| e.to_string())?;
-            let t = CanTransport { driver, tx_id: 0x7E0, rx_id: 0x7E1, extended: false, pad: true };
+            let t = CanTransport {
+                driver,
+                tx_id: 0x7E0,
+                rx_id: 0x7E1,
+                extended: false,
+                pad: true,
+            };
             Ok(Box::new(t))
         }
         _ => Ok(Box::new(MockTransport::new(MockConfig::default()))),
@@ -315,7 +376,11 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     decoder = None;
                     shared.lock().unwrap().status = "disconnected".into();
                 }
-                Command::Connect { kind, target, module: loaded } => {
+                Command::Connect {
+                    kind,
+                    target,
+                    module: loaded,
+                } => {
                     module = Some((*loaded).clone());
                     match open_transport(&kind, &target) {
                         Ok(transport) => {
@@ -323,17 +388,41 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                             match m.connect() {
                                 Ok(info) => {
                                     let id = m.get_id(0).unwrap_or_default();
-                                    let events = m.get_daq_info().ok().map(|d| m.get_daq_events(&d)).unwrap_or_default();
+                                    let events = m
+                                        .get_daq_info()
+                                        .ok()
+                                        .map(|d| m.get_daq_events(&d))
+                                        .unwrap_or_default();
                                     let mut g = shared.lock().unwrap();
-                                    g.status = format!("connected {kind} CTO {} DTO {} id {id}", info.max_cto, info.max_dto);
+                                    g.status = format!(
+                                        "connected {kind} CTO {} DTO {} id {id}",
+                                        info.max_cto, info.max_dto
+                                    );
                                     let status = g.status.clone();
-                                    g.log(format!("CONNECT resource 0x{:02X} {status}", info.resource));
-                                    g.events = events.iter().map(|e| format!("{} ch {} {}", e.name, e.channel, e.cycle_seconds().map(|s| format!("{s:.4}s")).unwrap_or_default())).collect();
+                                    g.log(format!(
+                                        "CONNECT resource 0x{:02X} {status}",
+                                        info.resource
+                                    ));
+                                    g.events = events
+                                        .iter()
+                                        .map(|e| {
+                                            format!(
+                                                "{} ch {} {}",
+                                                e.name,
+                                                e.channel,
+                                                e.cycle_seconds()
+                                                    .map(|s| format!("{s:.4}s"))
+                                                    .unwrap_or_default()
+                                            )
+                                        })
+                                        .collect();
                                     g.module = Some(*loaded);
                                     g.t0 = None;
                                     g.samples.clear();
                                 }
-                                Err(e) => shared.lock().unwrap().log(format!("CONNECT failed: {e}")),
+                                Err(e) => {
+                                    shared.lock().unwrap().log(format!("CONNECT failed: {e}"))
+                                }
                             }
                             master = Some(m);
                         }
@@ -342,7 +431,9 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                 }
                 Command::Start { selected } => {
                     let Some(m) = master.as_mut() else { continue };
-                    let Some(module) = module.as_ref() else { continue };
+                    let Some(module) = module.as_ref() else {
+                        continue;
+                    };
                     match start_daq(m, module, &selected) {
                         Ok((built, lines)) => {
                             let mut g = shared.lock().unwrap();
@@ -355,12 +446,22 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                 }
                 Command::Write { index, text } => {
                     let Some(m) = master.as_mut() else { continue };
-                    let Some(module) = module.as_ref() else { continue };
-                    let Some(c) = module.characteristics.get(index) else { continue };
+                    let Some(module) = module.as_ref() else {
+                        continue;
+                    };
+                    let Some(c) = module.characteristics.get(index) else {
+                        continue;
+                    };
                     match encode_value(&text, &c.datatype, module.little_endian) {
                         Ok(bytes) => match m.write_memory(c.address as u32, 0, &bytes) {
-                            Ok(()) => shared.lock().unwrap().log(format!("DOWNLOAD {} = {text}", c.name)),
-                            Err(e) => shared.lock().unwrap().log(format!("DOWNLOAD {}: {e}", c.name)),
+                            Ok(()) => shared
+                                .lock()
+                                .unwrap()
+                                .log(format!("DOWNLOAD {} = {text}", c.name)),
+                            Err(e) => shared
+                                .lock()
+                                .unwrap()
+                                .log(format!("DOWNLOAD {}: {e}", c.name)),
                         },
                         Err(e) => shared.lock().unwrap().log(e),
                     }
@@ -380,7 +481,11 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     let module = g.module.clone();
                     for s in samples {
                         let t = t0.elapsed().as_secs_f64();
-                        let dtype = module.as_ref().and_then(|mod_| mod_.measurements.get(s.id)).map(|m| m.datatype.clone()).unwrap_or_else(|| "ULONG".into());
+                        let dtype = module
+                            .as_ref()
+                            .and_then(|mod_| mod_.measurements.get(s.id))
+                            .map(|m| m.datatype.clone())
+                            .unwrap_or_else(|| "ULONG".into());
                         let le = module.as_ref().map(|m| m.little_endian).unwrap_or(true);
                         let v = decode_value(&s.data, &dtype, le);
                         g.values.insert(s.id, v);
@@ -398,12 +503,21 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     }
 }
 
-fn start_daq(m: &mut XcpMaster, module: &Module, selected: &[usize]) -> Result<(DaqPlan, Vec<String>), String> {
+fn start_daq(
+    m: &mut XcpMaster,
+    module: &Module,
+    selected: &[usize],
+) -> Result<(DaqPlan, Vec<String>), String> {
     let info = m.get_daq_info().map_err(|e| e.to_string())?;
     let mut signals = Vec::new();
     for id in selected {
         let meas: &Measurement = module.measurements.get(*id).ok_or("measurement missing")?;
-        let event = module.events.iter().find(|e| e.name == meas.event).map(|e| e.channel).unwrap_or(0);
+        let event = module
+            .events
+            .iter()
+            .find(|e| e.name == meas.event)
+            .map(|e| e.channel)
+            .unwrap_or(0);
         signals.push(DaqSignal {
             id: *id,
             addr: meas.address as u32,
@@ -413,14 +527,35 @@ fn start_daq(m: &mut XcpMaster, module: &Module, selected: &[usize]) -> Result<(
             prescaler: 1,
         });
     }
-    let mut plan = DaqPlan::build(&signals, &info, m.info.max_dto as usize, !module.little_endian).map_err(|e| e.to_string())?;
+    let mut plan = DaqPlan::build(
+        &signals,
+        &info,
+        m.info.max_dto as usize,
+        !module.little_endian,
+    )
+    .map_err(|e| e.to_string())?;
     plan.start(m).map_err(|e| e.to_string())?;
-    let lines = plan.lists.iter().enumerate().map(|(i, l)| format!("list {i} event {} odts {} pid {}", l.event, l.odts.len(), l.first_pid)).collect();
+    let lines = plan
+        .lists
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            format!(
+                "list {i} event {} odts {} pid {}",
+                l.event,
+                l.odts.len(),
+                l.first_pid
+            )
+        })
+        .collect();
     Ok((plan, lines))
 }
 
 fn encode_value(text: &str, datatype: &str, little: bool) -> Result<Vec<u8>, String> {
-    let v: f64 = text.trim().parse().map_err(|_| format!("not a number: {text}"))?;
+    let v: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("not a number: {text}"))?;
     let mut bytes = match datatype {
         "SBYTE" => vec![v as i8 as u8],
         "UBYTE" => vec![v as u8],

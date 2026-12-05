@@ -104,11 +104,19 @@ pub fn error_name(code: u8) -> &'static str {
 pub enum XcpError {
     Io(io::Error),
     /// No response within the command timeout.
-    Timeout { command: u8 },
+    Timeout {
+        command: u8,
+    },
     /// Negative response (ERR packet) from the slave.
-    Slave { command: u8, code: u8 },
+    Slave {
+        command: u8,
+        code: u8,
+    },
     /// Response too short or otherwise malformed.
-    Malformed { command: u8, detail: String },
+    Malformed {
+        command: u8,
+        detail: String,
+    },
     NotConnected,
     /// The request cannot be expressed with the slave's limits.
     Unsupported(String),
@@ -118,11 +126,19 @@ impl fmt::Display for XcpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             XcpError::Io(e) => write!(f, "transport error: {e}"),
-            XcpError::Timeout { command } => write!(f, "timeout waiting for response to command 0x{command:02X}"),
-            XcpError::Slave { command, code } => {
-                write!(f, "slave rejected command 0x{command:02X}: {} (0x{code:02X})", error_name(*code))
+            XcpError::Timeout { command } => {
+                write!(f, "timeout waiting for response to command 0x{command:02X}")
             }
-            XcpError::Malformed { command, detail } => write!(f, "malformed response to 0x{command:02X}: {detail}"),
+            XcpError::Slave { command, code } => {
+                write!(
+                    f,
+                    "slave rejected command 0x{command:02X}: {} (0x{code:02X})",
+                    error_name(*code)
+                )
+            }
+            XcpError::Malformed { command, detail } => {
+                write!(f, "malformed response to 0x{command:02X}: {detail}")
+            }
             XcpError::NotConnected => write!(f, "not connected"),
             XcpError::Unsupported(s) => write!(f, "unsupported: {s}"),
         }
@@ -250,7 +266,12 @@ impl XcpMaster {
     pub fn new(transport: Box<dyn Transport>) -> Self {
         Self {
             transport,
-            info: ConnectInfo { max_cto: 8, max_dto: 8, address_granularity: 1, ..Default::default() },
+            info: ConnectInfo {
+                max_cto: 8,
+                max_dto: 8,
+                address_granularity: 1,
+                ..Default::default()
+            },
             connected: false,
             timeout: Duration::from_millis(1000),
             dto_queue: VecDeque::new(),
@@ -268,18 +289,34 @@ impl XcpMaster {
 
     // ------------------------------------------------------------ byte order helpers
     pub fn put_u16(&self, v: u16) -> [u8; 2] {
-        if self.info.big_endian { v.to_be_bytes() } else { v.to_le_bytes() }
+        if self.info.big_endian {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
     }
     pub fn put_u32(&self, v: u32) -> [u8; 4] {
-        if self.info.big_endian { v.to_be_bytes() } else { v.to_le_bytes() }
+        if self.info.big_endian {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
     }
     pub fn get_u16(&self, b: &[u8]) -> u16 {
         let a = [b[0], b[1]];
-        if self.info.big_endian { u16::from_be_bytes(a) } else { u16::from_le_bytes(a) }
+        if self.info.big_endian {
+            u16::from_be_bytes(a)
+        } else {
+            u16::from_le_bytes(a)
+        }
     }
     pub fn get_u32(&self, b: &[u8]) -> u32 {
         let a = [b[0], b[1], b[2], b[3]];
-        if self.info.big_endian { u32::from_be_bytes(a) } else { u32::from_le_bytes(a) }
+        if self.info.big_endian {
+            u32::from_be_bytes(a)
+        } else {
+            u32::from_le_bytes(a)
+        }
     }
 
     // ------------------------------------------------------------ core exchange
@@ -302,7 +339,10 @@ impl XcpMaster {
             match p[0] {
                 cmd::PID_RES => return Ok(p),
                 cmd::PID_ERR => {
-                    return Err(XcpError::Slave { command, code: p.get(1).copied().unwrap_or(0x31) });
+                    return Err(XcpError::Slave {
+                        command,
+                        code: p.get(1).copied().unwrap_or(0x31),
+                    });
                 }
                 cmd::PID_EV => self.events.push_back(p),
                 cmd::PID_SERV => {}
@@ -313,7 +353,10 @@ impl XcpMaster {
 
     fn expect_len(command: u8, r: &[u8], n: usize) -> Result<()> {
         if r.len() < n {
-            return Err(XcpError::Malformed { command, detail: format!("{} bytes, expected >= {n}", r.len()) });
+            return Err(XcpError::Malformed {
+                command,
+                detail: format!("{} bytes, expected >= {n}", r.len()),
+            });
         }
         Ok(())
     }
@@ -354,7 +397,11 @@ impl XcpMaster {
         let r = self.command(&[cmd::CONNECT, 0x00])?;
         Self::expect_len(cmd::CONNECT, &r, 8)?;
         let big_endian = r[2] & 0x01 != 0;
-        let max_dto = if big_endian { u16::from_be_bytes([r[4], r[5]]) } else { u16::from_le_bytes([r[4], r[5]]) };
+        let max_dto = if big_endian {
+            u16::from_be_bytes([r[4], r[5]])
+        } else {
+            u16::from_le_bytes([r[4], r[5]])
+        };
         self.info = ConnectInfo {
             resource: r[1],
             comm_mode_basic: r[2],
@@ -400,12 +447,15 @@ impl XcpMaster {
         } else {
             self.upload(len)?
         };
-        Ok(String::from_utf8_lossy(&data).trim_end_matches('\0').to_string())
+        Ok(String::from_utf8_lossy(&data)
+            .trim_end_matches('\0')
+            .to_string())
     }
 
     pub fn set_mta(&mut self, addr: u32, ext: u8) -> Result<()> {
         let a = self.put_u32(addr);
-        self.command(&[cmd::SET_MTA, 0, 0, ext, a[0], a[1], a[2], a[3]]).map(|_| ())
+        self.command(&[cmd::SET_MTA, 0, 0, ext, a[0], a[1], a[2], a[3]])
+            .map(|_| ())
     }
 
     /// Largest UPLOAD payload per packet.
@@ -437,7 +487,8 @@ impl XcpMaster {
         }
         if len <= self.max_upload_chunk() {
             let a = self.put_u32(addr);
-            let r = self.command(&[cmd::SHORT_UPLOAD, len as u8, 0, ext, a[0], a[1], a[2], a[3]])?;
+            let r =
+                self.command(&[cmd::SHORT_UPLOAD, len as u8, 0, ext, a[0], a[1], a[2], a[3]])?;
             Self::expect_len(cmd::SHORT_UPLOAD, &r, 1 + len)?;
             return Ok(r[1..1 + len].to_vec());
         }
@@ -478,12 +529,13 @@ impl XcpMaster {
         };
         // Resolution info is optional; keep permissive defaults if it is missing.
         if let Ok(r) = self.command(&[cmd::GET_DAQ_RESOLUTION_INFO])
-            && r.len() >= 8 {
-                d.granularity_odt_entry = r[1].max(1);
-                d.max_odt_entry_size = r[2].max(1);
-                d.timestamp_mode = r[5];
-                d.timestamp_ticks = self.get_u16(&r[6..8]);
-            }
+            && r.len() >= 8
+        {
+            d.granularity_odt_entry = r[1].max(1);
+            d.max_odt_entry_size = r[2].max(1);
+            d.timestamp_mode = r[5];
+            d.timestamp_ticks = self.get_u16(&r[6..8]);
+        }
         Ok(d)
     }
 
@@ -494,7 +546,9 @@ impl XcpMaster {
         let name_len = r[3] as usize;
         let name = if name_len > 0 {
             match self.upload(name_len) {
-                Ok(b) => String::from_utf8_lossy(&b).trim_end_matches('\0').to_string(),
+                Ok(b) => String::from_utf8_lossy(&b)
+                    .trim_end_matches('\0')
+                    .to_string(),
                 Err(_) => String::new(),
             }
         } else {
@@ -502,7 +556,11 @@ impl XcpMaster {
         };
         Ok(DaqEventInfo {
             channel,
-            name: if name.is_empty() { format!("event_{channel}") } else { name },
+            name: if name.is_empty() {
+                format!("event_{channel}")
+            } else {
+                name
+            },
             properties: r[1],
             max_daq_list: r[2],
             time_cycle: r[4],
@@ -513,7 +571,9 @@ impl XcpMaster {
 
     /// Query all event channels announced by GET_DAQ_PROCESSOR_INFO.
     pub fn get_daq_events(&mut self, info: &DaqInfo) -> Vec<DaqEventInfo> {
-        (0..info.max_event_channel).filter_map(|c| self.get_daq_event_info(c).ok()).collect()
+        (0..info.max_event_channel)
+            .filter_map(|c| self.get_daq_event_info(c).ok())
+            .collect()
     }
 
     pub fn free_daq(&mut self) -> Result<()> {
@@ -525,24 +585,45 @@ impl XcpMaster {
     }
     pub fn alloc_odt(&mut self, daq: u16, odt_count: u8) -> Result<()> {
         let d = self.put_u16(daq);
-        self.command(&[cmd::ALLOC_ODT, 0, d[0], d[1], odt_count]).map(|_| ())
+        self.command(&[cmd::ALLOC_ODT, 0, d[0], d[1], odt_count])
+            .map(|_| ())
     }
     pub fn alloc_odt_entry(&mut self, daq: u16, odt: u8, entries: u8) -> Result<()> {
         let d = self.put_u16(daq);
-        self.command(&[cmd::ALLOC_ODT_ENTRY, 0, d[0], d[1], odt, entries]).map(|_| ())
+        self.command(&[cmd::ALLOC_ODT_ENTRY, 0, d[0], d[1], odt, entries])
+            .map(|_| ())
     }
     pub fn set_daq_ptr(&mut self, daq: u16, odt: u8, entry: u8) -> Result<()> {
         let d = self.put_u16(daq);
-        self.command(&[cmd::SET_DAQ_PTR, 0, d[0], d[1], odt, entry]).map(|_| ())
+        self.command(&[cmd::SET_DAQ_PTR, 0, d[0], d[1], odt, entry])
+            .map(|_| ())
     }
     pub fn write_daq(&mut self, size: u8, ext: u8, addr: u32) -> Result<()> {
         let a = self.put_u32(addr);
-        self.command(&[cmd::WRITE_DAQ, 0xFF, size, ext, a[0], a[1], a[2], a[3]]).map(|_| ())
+        self.command(&[cmd::WRITE_DAQ, 0xFF, size, ext, a[0], a[1], a[2], a[3]])
+            .map(|_| ())
     }
-    pub fn set_daq_list_mode(&mut self, mode: u8, daq: u16, event: u16, prescaler: u8, priority: u8) -> Result<()> {
+    pub fn set_daq_list_mode(
+        &mut self,
+        mode: u8,
+        daq: u16,
+        event: u16,
+        prescaler: u8,
+        priority: u8,
+    ) -> Result<()> {
         let d = self.put_u16(daq);
         let e = self.put_u16(event);
-        self.command(&[cmd::SET_DAQ_LIST_MODE, mode, d[0], d[1], e[0], e[1], prescaler.max(1), priority]).map(|_| ())
+        self.command(&[
+            cmd::SET_DAQ_LIST_MODE,
+            mode,
+            d[0],
+            d[1],
+            e[0],
+            e[1],
+            prescaler.max(1),
+            priority,
+        ])
+        .map(|_| ())
     }
     /// mode: 0 = stop, 1 = start, 2 = select. Returns FIRST_PID.
     pub fn start_stop_daq_list(&mut self, mode: u8, daq: u16) -> Result<u8> {
@@ -563,7 +644,8 @@ impl XcpMaster {
     /// SET_REQUEST. `mode` bits 0..2 are the store/clear requests.
     pub fn set_request(&mut self, mode: u8, session_id: u16) -> Result<()> {
         let id = self.put_u16(session_id);
-        self.command(&[cmd::SET_REQUEST, mode, id[0], id[1]]).map(|_| ())
+        self.command(&[cmd::SET_REQUEST, mode, id[0], id[1]])
+            .map(|_| ())
     }
 
     /// GET_SEED. Returns the seed bytes. An empty seed means the resource is not protected.
@@ -617,7 +699,8 @@ impl XcpMaster {
     pub fn modify_bits(&mut self, shift: u8, and_mask: u16, xor_mask: u16) -> Result<()> {
         let a = self.put_u16(and_mask);
         let x = self.put_u16(xor_mask);
-        self.command(&[cmd::MODIFY_BITS, shift, a[0], a[1], x[0], x[1]]).map(|_| ())
+        self.command(&[cmd::MODIFY_BITS, shift, a[0], a[1], x[0], x[1]])
+            .map(|_| ())
     }
 
     /// GET_PAG_PROCESSOR_INFO: (max segments, properties).
@@ -640,7 +723,8 @@ impl XcpMaster {
     }
 
     pub fn set_segment_mode(&mut self, mode: u8, segment: u8) -> Result<()> {
-        self.command(&[cmd::SET_SEGMENT_MODE, mode, segment]).map(|_| ())
+        self.command(&[cmd::SET_SEGMENT_MODE, mode, segment])
+            .map(|_| ())
     }
 
     pub fn get_segment_mode(&mut self, segment: u8) -> Result<u8> {
@@ -649,13 +733,21 @@ impl XcpMaster {
         Ok(r[1])
     }
 
-    pub fn copy_cal_page(&mut self, src_seg: u8, src_page: u8, dst_seg: u8, dst_page: u8) -> Result<()> {
-        self.command(&[cmd::COPY_CAL_PAGE, src_seg, src_page, dst_seg, dst_page]).map(|_| ())
+    pub fn copy_cal_page(
+        &mut self,
+        src_seg: u8,
+        src_page: u8,
+        dst_seg: u8,
+        dst_page: u8,
+    ) -> Result<()> {
+        self.command(&[cmd::COPY_CAL_PAGE, src_seg, src_page, dst_seg, dst_page])
+            .map(|_| ())
     }
 
     pub fn clear_daq_list(&mut self, daq: u16) -> Result<()> {
         let d = self.put_u16(daq);
-        self.command(&[cmd::CLEAR_DAQ_LIST, 0, d[0], d[1]]).map(|_| ())
+        self.command(&[cmd::CLEAR_DAQ_LIST, 0, d[0], d[1]])
+            .map(|_| ())
     }
 
     /// READ_DAQ at the current DAQ pointer. Returns (bit offset, size, extension, address).
@@ -718,7 +810,10 @@ mod tests {
     }
     fn master(replies: Vec<Vec<u8>>) -> (XcpMaster, Arc<Mutex<Vec<Vec<u8>>>>) {
         let sent = Arc::new(Mutex::new(Vec::new()));
-        let mut m = XcpMaster::new(Box::new(Script { sent: sent.clone(), replies: replies.into() }));
+        let mut m = XcpMaster::new(Box::new(Script {
+            sent: sent.clone(),
+            replies: replies.into(),
+        }));
         m.timeout = Duration::from_millis(20);
         (m, sent)
     }
@@ -728,7 +823,13 @@ mod tests {
         let (mut m, sent) = master(vec![vec![0xFF, 0x05, 0x00, 0x08, 0x00, 0x01, 1, 1]]);
         let i = m.connect().unwrap();
         assert_eq!(sent.lock().unwrap()[0], vec![0xFF, 0x00]);
-        assert!(!i.big_endian && i.max_cto == 8 && i.max_dto == 256 && i.supports_daq() && i.supports_cal());
+        assert!(
+            !i.big_endian
+                && i.max_cto == 8
+                && i.max_dto == 256
+                && i.supports_daq()
+                && i.supports_cal()
+        );
 
         let (mut m, _) = master(vec![vec![0xFF, 0x04, 0x01, 0x40, 0x01, 0x00, 1, 1]]);
         let i = m.connect().unwrap();
@@ -742,7 +843,10 @@ mod tests {
         let (mut m, sent) = master(vec![vec![0xFF, 1, 2, 3, 4]]);
         let d = m.read_memory(0x20001000, 0, 4).unwrap();
         assert_eq!(d, vec![1, 2, 3, 4]);
-        assert_eq!(sent.lock().unwrap()[0], vec![0xF4, 4, 0, 0, 0x00, 0x10, 0x00, 0x20]);
+        assert_eq!(
+            sent.lock().unwrap()[0],
+            vec![0xF4, 4, 0, 0, 0x00, 0x10, 0x00, 0x20]
+        );
     }
 
     #[test]
@@ -786,7 +890,12 @@ mod tests {
 
     #[test]
     fn timestamp_resolution() {
-        let d = DaqInfo { timestamp_mode: 0x34, timestamp_ticks: 10, properties: 0x10, ..Default::default() };
+        let d = DaqInfo {
+            timestamp_mode: 0x34,
+            timestamp_ticks: 10,
+            properties: 0x10,
+            ..Default::default()
+        };
         assert_eq!(d.timestamp_size(), 4);
         assert!((d.timestamp_resolution() - 10e-6).abs() < 1e-12); // unit 3 = 1us, 10 ticks
     }

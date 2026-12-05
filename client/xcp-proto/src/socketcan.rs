@@ -23,12 +23,16 @@ mod linux {
             if fd < 0 {
                 return Err(io::Error::last_os_error());
             }
-            let name = CString::new(ifname).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+            let name =
+                CString::new(ifname).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
             let mut req: libc::ifreq = unsafe { std::mem::zeroed() };
             let bytes = name.as_bytes_with_nul();
             if bytes.len() > req.ifr_name.len() {
                 unsafe { libc::close(fd) };
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "interface name too long"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "interface name too long",
+                ));
             }
             for (i, b) in bytes.iter().enumerate() {
                 req.ifr_name[i] = *b as libc::c_char;
@@ -73,12 +77,26 @@ mod linux {
             let n = frame.data.len().min(8);
             raw.can_dlc = n as u8;
             raw.data[..n].copy_from_slice(&frame.data[..n]);
-            let rc = unsafe { libc::write(self.fd, &raw as *const _ as *const _, std::mem::size_of::<libc::can_frame>()) };
-            if rc < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+            let rc = unsafe {
+                libc::write(
+                    self.fd,
+                    &raw as *const _ as *const _,
+                    std::mem::size_of::<libc::can_frame>(),
+                )
+            };
+            if rc < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
         }
 
         fn recv(&mut self, timeout: Duration) -> io::Result<Option<CanFrame>> {
-            let mut pfd = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+            let mut pfd = libc::pollfd {
+                fd: self.fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
             let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
             let rc = unsafe { libc::poll(&mut pfd, 1, ms) };
             if rc == 0 {
@@ -88,7 +106,13 @@ mod linux {
                 return Err(io::Error::last_os_error());
             }
             let mut raw: libc::can_frame = unsafe { std::mem::zeroed() };
-            let n = unsafe { libc::read(self.fd, &mut raw as *mut _ as *mut _, std::mem::size_of::<libc::can_frame>()) };
+            let n = unsafe {
+                libc::read(
+                    self.fd,
+                    &mut raw as *mut _ as *mut _,
+                    std::mem::size_of::<libc::can_frame>(),
+                )
+            };
             if n < 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -111,16 +135,25 @@ pub struct SocketCan;
 #[cfg(not(target_os = "linux"))]
 impl SocketCan {
     pub fn open(_ifname: &str) -> io::Result<Self> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "SocketCAN is Linux-only"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SocketCAN is Linux-only",
+        ))
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 impl CanDriver for SocketCan {
     fn send(&mut self, _frame: &CanFrame) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "SocketCAN is Linux-only"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SocketCAN is Linux-only",
+        ))
     }
     fn recv(&mut self, _timeout: Duration) -> io::Result<Option<CanFrame>> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "SocketCAN is Linux-only"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SocketCAN is Linux-only",
+        ))
     }
 }

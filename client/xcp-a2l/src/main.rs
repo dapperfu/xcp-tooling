@@ -43,7 +43,9 @@ fn main() -> ExitCode {
             "--a2l" => a2l = val.map(PathBuf::from),
             "--out" | "-o" => out = val,
             "-h" | "--help" => {
-                eprintln!("xcp-a2l --elf app.elf [--map app.map] [--sym app.sym] [--a2l in.a2l] [--all] [--quiet] [--out app.a2l]");
+                eprintln!(
+                    "xcp-a2l --elf app.elf [--map app.map] [--sym app.sym] [--a2l in.a2l] [--all] [--quiet] [--out app.a2l]"
+                );
                 return ExitCode::SUCCESS;
             }
             other => {
@@ -57,7 +59,13 @@ fn main() -> ExitCode {
         }
         i += 2;
     }
-    let opts = Options { map: map.as_deref(), elf: elf.as_deref(), sym: sym.as_deref(), a2l: a2l.as_deref(), all };
+    let opts = Options {
+        map: map.as_deref(),
+        elf: elf.as_deref(),
+        sym: sym.as_deref(),
+        a2l: a2l.as_deref(),
+        all,
+    };
     match generate(&opts) {
         Ok(generated) => {
             let module = generated.module;
