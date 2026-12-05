@@ -1,11 +1,40 @@
-//! The numbers of the XCP protocol layer: command codes, error codes, packet
-//! identifiers and the bit masks of the fields the server and a master
-//! exchange.
+//! The packets of the XCP protocol layer, for a server and for a master:
+//! [`Command`] and [`Response`] with `parse` and `encode` in either
+//! [`ByteOrder`], and the numbers under them: command codes, error codes,
+//! packet identifiers and the bit masks of the fields.
+//!
+//! ```
+//! use xcp_wire::{ByteOrder, Command, Response};
+//!
+//! // The master asks for four bytes at an address ...
+//! let ask = Command::ShortUpload { count: 4, address: 0x2000_0010, extension: 0 };
+//! let mut packet = [0u8; 8];
+//! let n = ask.encode(ByteOrder::Big, &mut packet).unwrap();
+//! assert_eq!(packet[..n], [0xF4, 4, 0, 0, 0x20, 0x00, 0x00, 0x10]);
+//! // ... the server reads the packet ...
+//! assert_eq!(Command::parse(&packet[..n], ByteOrder::Big), Ok(ask));
+//! // ... and the master reads its answer.
+//! let answer = [0xFF, 1, 2, 3, 4];
+//! assert_eq!(Response::parse(&ask, &answer, ByteOrder::Big), Ok(Response::Data(&[1, 2, 3, 4])));
+//! ```
 //!
 //! The command and error numbers are those of the public pyxcp constants
-//! (<https://github.com/christoph2/pyxcp>), as in `server/CONTRACT.md`.
+//! (<https://github.com/christoph2/pyxcp>), as in `server/CONTRACT.md`. The
+//! layouts are those of the C server (`server/src/xcp_core.c`), for address
+//! granularity BYTE.
 
 #![no_std]
+
+mod command;
+mod order;
+mod response;
+
+pub use command::{Command, DaqElement, DaqElements, TooShort};
+pub use order::ByteOrder;
+pub use response::{
+    Checksum, CommModeInfo, Connect, DaqEventInfo, DaqListMode, DaqProcessorInfo,
+    DaqResolutionInfo, Id, PacketKind, ReplyError, Response, Seed, Status, encode_error,
+};
 
 /// Command codes: the first byte of a command packet (CTO).
 pub mod cmd {
@@ -99,6 +128,26 @@ impl ErrorCode {
     pub const fn code(self) -> u8 {
         self as u8
     }
+
+    /// The error of a code in an error response; `None` for a code that is
+    /// not in this list.
+    pub const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0x00 => Self::CmdSynch,
+            0x20 => Self::CmdUnknown,
+            0x21 => Self::CmdSyntax,
+            0x22 => Self::OutOfRange,
+            0x23 => Self::WriteProtected,
+            0x24 => Self::AccessDenied,
+            0x26 => Self::PageNotValid,
+            0x27 => Self::ModeNotValid,
+            0x29 => Self::Sequence,
+            0x2A => Self::DaqConfig,
+            0x30 => Self::MemoryOverflow,
+            0x33 => Self::ResourceTemporaryNotAccessible,
+            _ => return None,
+        })
+    }
 }
 
 /// Resource bits (CONNECT, GET_STATUS).
@@ -107,6 +156,40 @@ pub mod resource {
     pub const DAQ: u8 = 0x04;
     pub const STIM: u8 = 0x08;
     pub const PGM: u8 = 0x10;
+}
+
+/// Session status bits (GET_STATUS) and the request bits of SET_REQUEST.
+pub mod session {
+    pub const STORE_CAL_REQ: u8 = 0x01;
+    pub const STORE_DAQ_REQ: u8 = 0x04;
+    pub const CLEAR_DAQ_REQ: u8 = 0x08;
+    pub const DAQ_RUNNING: u8 = 0x40;
+    pub const RESUME: u8 = 0x80;
+}
+
+/// Checksum types (BUILD_CHECKSUM).
+pub mod checksum {
+    /// The sum of the bytes, as a byte.
+    pub const ADD_11: u8 = 0x01;
+}
+
+/// DAQ properties (GET_DAQ_PROCESSOR_INFO).
+pub mod daq_property {
+    /// Lists are allocated by the master.
+    pub const DYNAMIC: u8 = 0x01;
+    pub const PRESCALER: u8 = 0x02;
+    pub const RESUME: u8 = 0x04;
+    pub const BIT_STIM: u8 = 0x08;
+    pub const TIMESTAMP: u8 = 0x10;
+    pub const PID_OFF: u8 = 0x20;
+}
+
+/// Event channel properties (GET_DAQ_EVENT_INFO).
+pub mod event_property {
+    /// The channel can drive DAQ lists.
+    pub const DAQ: u8 = 0x04;
+    /// The channel can drive STIM lists.
+    pub const STIM: u8 = 0x08;
 }
 
 /// DAQ list mode bits (SET_DAQ_LIST_MODE, GET_DAQ_LIST_MODE).
