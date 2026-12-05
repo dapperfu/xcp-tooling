@@ -110,6 +110,5 @@ packets with `xcp-wire` too (`client/xcp-proto/tests/demo_ecu.rs`).
   the C server.
 - The SocketCAN transport is built but was not run: it needs a `vcan`
   interface.
-- The DEVKIT-MPC5744P example still uses its own copy of the server.
 - Stages 2 and 3 of the plan: seed and key, block transfer, pages, STIM,
   programming, resume mode, the AUTOSAR interface.
