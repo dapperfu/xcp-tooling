@@ -3,7 +3,6 @@
 //! Used by the integration tests and as the "built-in simulator" of the GUI,
 //! so the client can be exercised without any hardware or the C server.
 
-use crate::master::cmd;
 use crate::transport::{FrameDecoder, Framing, Transport};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -11,6 +10,10 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use xcp_wire::{
+    self as wire, ByteOrder, Command, ErrorCode, Response, daq_mode, daq_property, event_property,
+    resource, session,
+};
 
 pub const BASE: u32 = 0x2000_0000;
 pub const ADDR_COUNTER: u32 = BASE; // u32
@@ -153,95 +156,100 @@ impl MockSlave {
         }
     }
 
-    fn u16(&self, b: &[u8]) -> u16 {
+    /// The byte order of the simulated ECU.
+    fn order(&self) -> ByteOrder {
         if self.be() {
-            u16::from_be_bytes([b[0], b[1]])
+            ByteOrder::Big
         } else {
-            u16::from_le_bytes([b[0], b[1]])
-        }
-    }
-    fn u32(&self, b: &[u8]) -> u32 {
-        let a = [b[0], b[1], b[2], b[3]];
-        if self.be() {
-            u32::from_be_bytes(a)
-        } else {
-            u32::from_le_bytes(a)
-        }
-    }
-    fn w16(&self, v: u16) -> [u8; 2] {
-        if self.be() {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
-        }
-    }
-    fn w32(&self, v: u32) -> [u8; 4] {
-        if self.be() {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
+            ByteOrder::Little
         }
     }
     fn valid(&self, addr: u32, len: usize) -> bool {
         addr >= BASE && (addr - BASE) as usize + len <= self.mem.len()
     }
-    fn err(code: u8) -> Vec<u8> {
-        vec![cmd::PID_ERR, code]
+    fn err(code: ErrorCode) -> Vec<u8> {
+        let mut r = [0u8; 2];
+        wire::encode_error(code, &mut r);
+        r.to_vec()
+    }
+    /// The packet of a positive response.
+    fn res(&self, response: Response) -> Vec<u8> {
+        let mut r = vec![0u8; response.len()];
+        response.encode(self.order(), &mut r);
+        r
     }
 
     /// Process one command packet and return the response packet.
     pub fn handle(&mut self, c: &[u8]) -> Vec<u8> {
-        if c.is_empty() {
-            return Self::err(0x21);
-        }
-        if c[0] != cmd::CONNECT && !self.connected {
-            return Self::err(0x29);
+        let command = match Command::parse(c, self.order()) {
+            Ok(command) => command,
+            // Too short for its command; a slave that is not connected
+            // says so first.
+            Err(short) if self.connected || short.is_connect() || c.is_empty() => {
+                return Self::err(ErrorCode::CmdSyntax);
+            }
+            Err(_) => return Self::err(ErrorCode::Sequence),
+        };
+        if !self.connected && !matches!(command, Command::Connect { .. }) {
+            return Self::err(ErrorCode::Sequence);
         }
         if c.len() > self.cfg.max_cto as usize {
-            return Self::err(0x22);
+            return Self::err(ErrorCode::OutOfRange);
         }
-        let need = |n: usize| c.len() >= n;
-        match c[0] {
-            cmd::CONNECT => {
+        match self.run(command) {
+            Ok(packet) => packet,
+            Err(code) => Self::err(code),
+        }
+    }
+
+    /// Run a command; `Ok` is the packet of the positive response.
+    fn run(&mut self, command: Command) -> Result<Vec<u8>, ErrorCode> {
+        let max_cto = self.cfg.max_cto as usize;
+        let response = match command {
+            Command::Connect { .. } => {
                 self.connected = true;
                 self.lists.clear();
-                let d = self.w16(self.cfg.max_dto);
-                vec![
-                    0xFF,
-                    0x05,
-                    self.be() as u8,
-                    self.cfg.max_cto,
-                    d[0],
-                    d[1],
-                    0x01,
-                    0x01,
-                ]
+                Response::Connect(wire::Connect {
+                    resource: resource::CAL_PAG | resource::DAQ,
+                    byte_order: self.order(),
+                    comm_mode: 0,
+                    max_cto: self.cfg.max_cto,
+                    max_dto: self.cfg.max_dto,
+                    protocol_version: 1,
+                    transport_version: 1,
+                })
             }
-            cmd::DISCONNECT => {
+            Command::Disconnect => {
                 self.connected = false;
                 self.lists.clear();
-                vec![0xFF]
+                Response::Ok
             }
-            cmd::GET_STATUS => {
+            Command::GetStatus => {
                 let running = self.lists.iter().any(|l| l.running);
-                vec![0xFF, if running { 0x40 } else { 0 }, 0, 0, 0, 0]
+                Response::Status(wire::Status {
+                    session: if running { session::DAQ_RUNNING } else { 0 },
+                    protection: 0,
+                    session_id: 0,
+                })
             }
-            cmd::SYNCH => Self::err(0x00),
-            cmd::GET_ID => {
+            Command::Synch => return Err(ErrorCode::CmdSynch),
+            Command::GetId { .. } => {
                 let name = b"xcp_mock";
                 self.event_name_pending = Some(name.to_vec());
-                let l = self.w32(name.len() as u32);
-                vec![0xFF, 0, 0, 0, l[0], l[1], l[2], l[3]]
+                Response::Id(wire::Id {
+                    mode: 0,
+                    length: name.len() as u32,
+                })
             }
-            cmd::SET_MTA if need(8) => {
-                self.mta = self.u32(&c[4..8]);
+            Command::SetMta { address, .. } => {
+                self.mta = address;
                 self.event_name_pending = None;
-                vec![0xFF]
+                Response::Ok
             }
-            cmd::UPLOAD if need(2) => {
-                let n = c[1] as usize;
-                if n + 1 > self.cfg.max_cto as usize {
-                    return Self::err(0x22);
+            Command::Upload { count } => {
+                let n = count as usize;
+                if n + 1 > max_cto {
+                    return Err(ErrorCode::OutOfRange);
                 }
                 if let Some(mut name) = self.event_name_pending.take() {
                     let rest = name.split_off(n.min(name.len()));
@@ -249,180 +257,166 @@ impl MockSlave {
                         self.event_name_pending = Some(rest);
                     }
                     name.resize(n, 0);
-                    let mut r = vec![0xFF];
-                    r.extend(name);
-                    return r;
+                    return Ok(self.res(Response::Data(&name)));
                 }
                 if !self.valid(self.mta, n) {
-                    return Self::err(0x24);
+                    return Err(ErrorCode::AccessDenied);
                 }
                 let o = self.off(self.mta);
                 self.mta += n as u32;
-                let mut r = vec![0xFF];
-                r.extend_from_slice(&self.mem[o..o + n]);
-                r
+                return Ok(self.res(Response::Data(&self.mem[o..o + n])));
             }
-            cmd::SHORT_UPLOAD if need(8) => {
-                let n = c[1] as usize;
-                let addr = self.u32(&c[4..8]);
-                if n + 1 > self.cfg.max_cto as usize {
-                    return Self::err(0x22);
+            Command::ShortUpload { count, address, .. } => {
+                let n = count as usize;
+                if n + 1 > max_cto {
+                    return Err(ErrorCode::OutOfRange);
                 }
-                if !self.valid(addr, n) {
-                    return Self::err(0x24);
+                if !self.valid(address, n) {
+                    return Err(ErrorCode::AccessDenied);
                 }
-                self.mta = addr + n as u32;
-                let o = self.off(addr);
-                let mut r = vec![0xFF];
-                r.extend_from_slice(&self.mem[o..o + n]);
-                r
+                self.mta = address + n as u32;
+                let o = self.off(address);
+                return Ok(self.res(Response::Data(&self.mem[o..o + n])));
             }
-            cmd::DOWNLOAD if need(2) => {
-                let n = c[1] as usize;
-                if c.len() < 2 + n {
-                    return Self::err(0x21);
+            Command::Download { count, data } => {
+                let n = count as usize;
+                if data.len() < n {
+                    return Err(ErrorCode::CmdSyntax);
                 }
                 if !self.valid(self.mta, n) {
-                    return Self::err(0x24);
+                    return Err(ErrorCode::AccessDenied);
                 }
                 let o = self.off(self.mta);
-                self.mem[o..o + n].copy_from_slice(&c[2..2 + n]);
+                self.mem[o..o + n].copy_from_slice(data);
                 self.mta += n as u32;
-                vec![0xFF]
+                Response::Ok
             }
-            cmd::GET_DAQ_PROCESSOR_INFO => {
-                let props = 0x01 | if self.cfg.timestamps { 0x10 } else { 0 };
-                let e = self.w16(2);
-                vec![0xFF, props, 0, 0, e[0], e[1], 0, 0x00]
-            }
-            cmd::GET_DAQ_RESOLUTION_INFO => {
-                let t = self.w16(1);
-                let mode = if self.cfg.timestamps { 0x34 } else { 0 };
-                vec![0xFF, 1, 0xF8, 1, 0xF8, mode, t[0], t[1]]
-            }
-            cmd::GET_DAQ_EVENT_INFO if need(4) => {
-                let ch = self.u16(&c[2..4]);
-                let (name, cycle): (&[u8], u8) = match ch {
+            Command::GetDaqProcessorInfo => Response::DaqProcessorInfo(wire::DaqProcessorInfo {
+                properties: daq_property::DYNAMIC
+                    | if self.cfg.timestamps {
+                        daq_property::TIMESTAMP
+                    } else {
+                        0
+                    },
+                max_daq: 0,
+                max_event: 2,
+                min_daq: 0,
+                key: 0,
+            }),
+            Command::GetDaqResolutionInfo => Response::DaqResolutionInfo(wire::DaqResolutionInfo {
+                granularity_daq: 1,
+                max_size_daq: 0xF8,
+                granularity_stim: 1,
+                max_size_stim: 0xF8,
+                // Four bytes, unit 1 us.
+                timestamp_mode: if self.cfg.timestamps { 0x34 } else { 0 },
+                timestamp_ticks: 1,
+            }),
+            Command::GetDaqEventInfo { event } => {
+                let (name, cycle): (&[u8], u8) = match event {
                     0 => (b"10ms", 10),
                     1 => (b"100ms", 100),
-                    _ => return Self::err(0x22),
+                    _ => return Err(ErrorCode::OutOfRange),
                 };
                 self.event_name_pending = Some(name.to_vec());
-                vec![0xFF, 0x04, 0xFF, name.len() as u8, cycle, 6, 0]
+                Response::DaqEventInfo(wire::DaqEventInfo {
+                    properties: event_property::DAQ,
+                    max_daq_list: 0xFF,
+                    name_length: name.len() as u8,
+                    cycle,
+                    unit: wire::Unit::Ms1.code(),
+                    priority: 0,
+                })
             }
-            cmd::GET_DAQ_CLOCK => {
-                let t = self.w32((self.ticks * 10_000) as u32);
-                vec![0xFF, 0, 0, 0, t[0], t[1], t[2], t[3]]
-            }
-            cmd::FREE_DAQ => {
+            Command::GetDaqClock => Response::DaqClock((self.ticks * 10_000) as u32),
+            Command::FreeDaq => {
                 self.lists.clear();
-                vec![0xFF]
+                Response::Ok
             }
-            cmd::ALLOC_DAQ if need(4) => {
-                let n = self.u16(&c[2..4]) as usize;
+            Command::AllocDaq { count } => {
                 self.lists = vec![
                     DaqList {
                         prescaler: 1,
                         ..Default::default()
                     };
-                    n
+                    count as usize
                 ];
-                vec![0xFF]
+                Response::Ok
             }
-            cmd::ALLOC_ODT if need(5) => {
-                let d = self.u16(&c[2..4]) as usize;
-                match self.lists.get_mut(d) {
-                    Some(l) => {
-                        l.odts = vec![vec![]; c[4] as usize];
-                        vec![0xFF]
-                    }
-                    None => Self::err(0x22),
-                }
+            Command::AllocOdt { daq, count } => {
+                let l = self.lists.get_mut(daq as usize);
+                l.ok_or(ErrorCode::OutOfRange)?.odts = vec![vec![]; count as usize];
+                Response::Ok
             }
-            cmd::ALLOC_ODT_ENTRY if need(6) => {
-                let d = self.u16(&c[2..4]) as usize;
-                match self
+            Command::AllocOdtEntry { daq, odt, count } => {
+                let o = self
                     .lists
-                    .get_mut(d)
-                    .and_then(|l| l.odts.get_mut(c[4] as usize))
-                {
-                    Some(o) => {
-                        *o = vec![(0, 0); c[5] as usize];
-                        vec![0xFF]
-                    }
-                    None => Self::err(0x22),
-                }
+                    .get_mut(daq as usize)
+                    .and_then(|l| l.odts.get_mut(odt as usize));
+                *o.ok_or(ErrorCode::OutOfRange)? = vec![(0, 0); count as usize];
+                Response::Ok
             }
-            cmd::SET_DAQ_PTR if need(6) => {
-                let d = self.u16(&c[2..4]) as usize;
+            Command::SetDaqPtr { daq, odt, entry } => {
                 let ok = self
                     .lists
-                    .get(d)
-                    .and_then(|l| l.odts.get(c[4] as usize))
-                    .map(|o| (c[5] as usize) < o.len())
+                    .get(daq as usize)
+                    .and_then(|l| l.odts.get(odt as usize))
+                    .map(|o| (entry as usize) < o.len())
                     .unwrap_or(false);
                 if !ok {
-                    return Self::err(0x22);
+                    return Err(ErrorCode::OutOfRange);
                 }
-                self.ptr = (d, c[4] as usize, c[5] as usize);
-                vec![0xFF]
+                self.ptr = (daq as usize, odt as usize, entry as usize);
+                Response::Ok
             }
-            cmd::WRITE_DAQ if need(8) => {
-                let addr = self.u32(&c[4..8]);
-                let size = c[2];
-                if !self.valid(addr, size as usize) {
-                    return Self::err(0x24);
+            Command::WriteDaq(element) => {
+                if !self.valid(element.address, element.size as usize) {
+                    return Err(ErrorCode::AccessDenied);
                 }
                 let (d, o, e) = self.ptr;
-                match self
+                let entry = self
                     .lists
                     .get_mut(d)
                     .and_then(|l| l.odts.get_mut(o))
-                    .and_then(|o| o.get_mut(e))
-                {
-                    Some(entry) => {
-                        *entry = (addr, size);
-                        self.ptr.2 += 1;
-                        vec![0xFF]
-                    }
-                    None => Self::err(0x2A),
-                }
+                    .and_then(|o| o.get_mut(e));
+                *entry.ok_or(ErrorCode::DaqConfig)? = (element.address, element.size);
+                self.ptr.2 += 1;
+                Response::Ok
             }
-            cmd::SET_DAQ_LIST_MODE if need(8) => {
-                let d = self.u16(&c[2..4]) as usize;
-                let ev = self.u16(&c[4..6]);
-                if ev > 1 {
-                    return Self::err(0x22);
+            Command::SetDaqListMode {
+                mode,
+                daq,
+                event,
+                prescaler,
+                ..
+            } => {
+                if event > 1 {
+                    return Err(ErrorCode::OutOfRange);
                 }
-                match self.lists.get_mut(d) {
-                    Some(l) => {
-                        l.timestamp = c[1] & 0x10 != 0;
-                        l.event = ev;
-                        l.prescaler = c[6].max(1);
-                        vec![0xFF]
-                    }
-                    None => Self::err(0x22),
-                }
+                let l = self
+                    .lists
+                    .get_mut(daq as usize)
+                    .ok_or(ErrorCode::OutOfRange)?;
+                l.timestamp = mode & daq_mode::TIMESTAMP != 0;
+                l.event = event;
+                l.prescaler = prescaler.max(1);
+                Response::Ok
             }
-            cmd::START_STOP_DAQ_LIST if need(4) => {
-                let d = self.u16(&c[2..4]) as usize;
+            Command::StartStopDaqList { mode, daq } => {
+                let d = daq as usize;
                 let first: usize = self.lists.iter().take(d).map(|l| l.odts.len()).sum();
-                match self.lists.get_mut(d) {
-                    Some(l) => {
-                        l.first_pid = first as u8;
-                        match c[1] {
-                            0 => l.running = false,
-                            1 => l.running = true,
-                            _ => l.selected = true,
-                        }
-                        vec![0xFF, first as u8]
-                    }
-                    None => Self::err(0x22),
+                let l = self.lists.get_mut(d).ok_or(ErrorCode::OutOfRange)?;
+                l.first_pid = first as u8;
+                match mode {
+                    0 => l.running = false,
+                    1 => l.running = true,
+                    _ => l.selected = true,
                 }
+                Response::FirstPid(first as u8)
             }
-            cmd::START_STOP_SYNCH if need(2) => {
+            Command::StartStopSynch { mode } => {
                 for l in &mut self.lists {
-                    match c[1] {
+                    match mode {
                         0 => l.running = false,
                         1 if l.selected => {
                             l.running = true;
@@ -435,80 +429,77 @@ impl MockSlave {
                         _ => {}
                     }
                 }
-                vec![0xFF]
+                Response::Ok
             }
-            cmd::SET_MTA
-            | cmd::UPLOAD
-            | cmd::SHORT_UPLOAD
-            | cmd::DOWNLOAD
-            | cmd::GET_DAQ_EVENT_INFO
-            | cmd::ALLOC_DAQ
-            | cmd::ALLOC_ODT
-            | cmd::ALLOC_ODT_ENTRY
-            | cmd::SET_DAQ_PTR
-            | cmd::WRITE_DAQ
-            | cmd::SET_DAQ_LIST_MODE
-            | cmd::START_STOP_DAQ_LIST
-            | cmd::START_STOP_SYNCH => Self::err(0x21),
-            other => self.standard_stub(other, c),
-        }
-    }
 
-    /// Commands outside the XCPlite-style subset. Responses match the C slave.
-    fn standard_stub(&mut self, command: u8, c: &[u8]) -> Vec<u8> {
-        let ok = |rest: &[u8]| {
-            let mut r = vec![0xFF];
-            r.extend_from_slice(rest);
-            r
+            // Commands outside the XCPlite-style subset. Responses match
+            // the C slave.
+            Command::SetRequest { .. }
+            | Command::ModifyBits { .. }
+            | Command::CopyCalPage { .. }
+            | Command::ClearDaqList { .. } => Response::Ok,
+            Command::GetSeed { .. } => Response::Seed(wire::Seed {
+                remaining: 0,
+                seed: &[],
+            }),
+            Command::Unlock { .. } => Response::Protection(0),
+            Command::TransportLayerCmd { .. } | Command::UserCmd { .. } => {
+                return Err(ErrorCode::OutOfRange);
+            }
+            Command::DownloadNext { .. } | Command::DownloadMax { .. } => {
+                return Err(ErrorCode::Sequence);
+            }
+            Command::GetPagProcessorInfo => Response::PagProcessorInfo {
+                max_segment: 1,
+                properties: 0,
+            },
+            Command::GetSegmentInfo { mode, segment, .. } => {
+                if segment != 0 || mode > 2 {
+                    return Err(ErrorCode::OutOfRange);
+                }
+                // The bytes of the C slave; xcp-wire does not model them.
+                Response::Data(if mode == 0 {
+                    &[0, 1, 0, 0, 0, 0, 0]
+                } else {
+                    &[0; 7]
+                })
+            }
+            Command::GetPageInfo { segment, page } => {
+                if segment != 0 || page != 0 {
+                    return Err(ErrorCode::PageNotValid);
+                }
+                Response::PageInfo {
+                    properties: 0,
+                    init_segment: 0,
+                }
+            }
+            Command::SetSegmentMode { mode, segment } => {
+                if mode != 0 || segment != 0 {
+                    return Err(ErrorCode::ModeNotValid);
+                }
+                Response::Ok
+            }
+            Command::GetSegmentMode { segment } => {
+                if segment != 0 {
+                    return Err(ErrorCode::OutOfRange);
+                }
+                Response::Data(&[0])
+            }
+            Command::ReadDaq => return Err(ErrorCode::Sequence),
+            Command::GetDaqListInfo { .. } => return Err(ErrorCode::OutOfRange),
+            Command::WriteDaqMultiple { .. } => return Err(ErrorCode::DaqConfig),
+            Command::TimeCorrelationProperties { .. } => Response::Data(&[1, 1, 0, 0, 0, 0, 0]),
+            Command::Program { .. } => return Err(ErrorCode::ResourceTemporaryNotAccessible),
+            // Not in this slave.
+            Command::GetCommModeInfo
+            | Command::BuildChecksum { .. }
+            | Command::ShortDownload { .. }
+            | Command::SetCalPage { .. }
+            | Command::GetCalPage { .. }
+            | Command::GetDaqListMode { .. }
+            | Command::Unknown { .. } => return Err(ErrorCode::CmdUnknown),
         };
-        match command {
-            cmd::SET_REQUEST => ok(&[]),
-            cmd::GET_SEED => ok(&[0]),
-            cmd::UNLOCK => ok(&[0]),
-            cmd::TRANSPORT_LAYER_CMD | cmd::USER_CMD => Self::err(0x22),
-            cmd::DOWNLOAD_NEXT | cmd::DOWNLOAD_MAX => Self::err(0x29),
-            cmd::MODIFY_BITS => ok(&[]),
-            cmd::GET_PAG_PROCESSOR_INFO => ok(&[1, 0]),
-            cmd::GET_SEGMENT_INFO => {
-                if c.get(2).copied().unwrap_or(0) != 0 || c.get(1).copied().unwrap_or(0) > 2 {
-                    return Self::err(0x22);
-                }
-                let mut r = vec![0xFF, 0, 0, 0, 0, 0, 0, 0];
-                if c.get(1).copied() == Some(0) {
-                    r[2] = 1;
-                }
-                r
-            }
-            cmd::GET_PAGE_INFO => {
-                if c.get(2).copied().unwrap_or(1) != 0 || c.get(3).copied().unwrap_or(1) != 0 {
-                    Self::err(0x26)
-                } else {
-                    ok(&[0, 0])
-                }
-            }
-            cmd::SET_SEGMENT_MODE => {
-                if c.get(1).copied().unwrap_or(1) != 0 || c.get(2).copied().unwrap_or(1) != 0 {
-                    Self::err(0x27)
-                } else {
-                    ok(&[])
-                }
-            }
-            cmd::GET_SEGMENT_MODE => {
-                if c.get(2).copied().unwrap_or(1) != 0 {
-                    Self::err(0x22)
-                } else {
-                    ok(&[0])
-                }
-            }
-            cmd::COPY_CAL_PAGE => ok(&[]),
-            cmd::CLEAR_DAQ_LIST => ok(&[]),
-            cmd::READ_DAQ => Self::err(0x29),
-            cmd::GET_DAQ_LIST_INFO => Self::err(0x22),
-            cmd::WRITE_DAQ_MULTIPLE => Self::err(0x2A),
-            cmd::TIME_CORRELATION_PROPERTIES => ok(&[0x01, 0x01, 0, 0, 0, 0, 0]),
-            0xC8..=0xD2 => Self::err(0x33),
-            _ => Self::err(0x20),
-        }
+        Ok(self.res(response))
     }
 
     /// Advance the simulation by one 10 ms tick and return the DTOs produced.
@@ -519,7 +510,7 @@ impl MockSlave {
         if !self.connected {
             return out;
         }
-        let ts = self.w32((self.ticks * 10_000) as u32);
+        let ts = self.order().bytes32((self.ticks * 10_000) as u32);
         let with_ts = self.cfg.timestamps;
         for li in 0..self.lists.len() {
             let fire = {
@@ -807,6 +798,7 @@ pub fn demo_a2l() -> String {
 #[cfg(test)]
 mod standard_cmd_tests {
     use super::*;
+    use xcp_wire::{cmd, pid};
 
     #[test]
     fn every_standard_command_is_recognized() {
@@ -838,7 +830,7 @@ mod standard_cmd_tests {
         for command in known {
             let r = slave.handle(&[command, 0, 0, 0, 0, 0, 0, 0]);
             assert!(r.len() >= 2 || r == [0xFF], "{command:#04x} -> {r:?}");
-            if r[0] == cmd::PID_ERR {
+            if r[0] == pid::ERR {
                 assert_ne!(r[1], 0x20, "{command:#04x} must not be ERR_CMD_UNKNOWN");
             }
         }
@@ -846,6 +838,6 @@ mod standard_cmd_tests {
         let pages = slave.handle(&[cmd::GET_PAG_PROCESSOR_INFO]);
         assert_eq!(&pages[..3], &[0xFF, 1, 0]);
         let pgm = slave.handle(&[cmd::PROGRAM_START]);
-        assert_eq!(&pgm[..2], &[cmd::PID_ERR, 0x33]);
+        assert_eq!(&pgm[..2], &[pid::ERR, 0x33]);
     }
 }

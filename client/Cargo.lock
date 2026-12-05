@@ -4405,7 +4405,12 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "serialport",
+ "xcp-wire",
 ]
+
+[[package]]
+name = "xcp-wire"
+version = "0.1.0"
 
 [[package]]
 name = "xcursor"

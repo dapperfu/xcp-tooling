@@ -5,99 +5,16 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::time::{Duration, Instant};
+use xcp_wire::{
+    ByteOrder, Command, DaqElement, DaqElements, ErrorCode, PacketKind, ReplyError, Response,
+};
 
-/// XCP command codes (ASAM MCD-1 XCP, standard + DAQ commands).
-pub mod cmd {
-    pub const CONNECT: u8 = 0xFF;
-    pub const DISCONNECT: u8 = 0xFE;
-    pub const GET_STATUS: u8 = 0xFD;
-    pub const SYNCH: u8 = 0xFC;
-    pub const GET_COMM_MODE_INFO: u8 = 0xFB;
-    pub const GET_ID: u8 = 0xFA;
-    pub const SET_MTA: u8 = 0xF6;
-    pub const UPLOAD: u8 = 0xF5;
-    pub const SHORT_UPLOAD: u8 = 0xF4;
-    pub const BUILD_CHECKSUM: u8 = 0xF3;
-    pub const DOWNLOAD: u8 = 0xF0;
-    pub const DOWNLOAD_NEXT: u8 = 0xEF;
-    pub const SHORT_DOWNLOAD: u8 = 0xED;
-    pub const CLEAR_DAQ_LIST: u8 = 0xE3;
-    pub const SET_DAQ_PTR: u8 = 0xE2;
-    pub const WRITE_DAQ: u8 = 0xE1;
-    pub const SET_DAQ_LIST_MODE: u8 = 0xE0;
-    pub const START_STOP_DAQ_LIST: u8 = 0xDE;
-    pub const START_STOP_SYNCH: u8 = 0xDD;
-    pub const GET_DAQ_CLOCK: u8 = 0xDC;
-    pub const GET_DAQ_PROCESSOR_INFO: u8 = 0xDA;
-    pub const GET_DAQ_RESOLUTION_INFO: u8 = 0xD9;
-    pub const GET_DAQ_EVENT_INFO: u8 = 0xD7;
-    pub const FREE_DAQ: u8 = 0xD6;
-    pub const ALLOC_DAQ: u8 = 0xD5;
-    pub const ALLOC_ODT: u8 = 0xD4;
-    pub const ALLOC_ODT_ENTRY: u8 = 0xD3;
-    pub const SET_REQUEST: u8 = 0xF9;
-    pub const GET_SEED: u8 = 0xF8;
-    pub const UNLOCK: u8 = 0xF7;
-    pub const TRANSPORT_LAYER_CMD: u8 = 0xF2;
-    pub const USER_CMD: u8 = 0xF1;
-    pub const DOWNLOAD_MAX: u8 = 0xEE;
-    pub const MODIFY_BITS: u8 = 0xEC;
-    pub const SET_CAL_PAGE: u8 = 0xEB;
-    pub const GET_CAL_PAGE: u8 = 0xEA;
-    pub const GET_PAG_PROCESSOR_INFO: u8 = 0xE9;
-    pub const GET_SEGMENT_INFO: u8 = 0xE8;
-    pub const GET_PAGE_INFO: u8 = 0xE7;
-    pub const SET_SEGMENT_MODE: u8 = 0xE6;
-    pub const GET_SEGMENT_MODE: u8 = 0xE5;
-    pub const COPY_CAL_PAGE: u8 = 0xE4;
-    pub const READ_DAQ: u8 = 0xDB;
-    pub const GET_DAQ_LIST_MODE: u8 = 0xDF;
-    pub const GET_DAQ_LIST_INFO: u8 = 0xD8;
-    pub const PROGRAM_START: u8 = 0xD2;
-    pub const PROGRAM_CLEAR: u8 = 0xD1;
-    pub const PROGRAM: u8 = 0xD0;
-    pub const PROGRAM_RESET: u8 = 0xCF;
-    pub const GET_PGM_PROCESSOR_INFO: u8 = 0xCE;
-    pub const GET_SECTOR_INFO: u8 = 0xCD;
-    pub const PROGRAM_PREPARE: u8 = 0xCC;
-    pub const PROGRAM_FORMAT: u8 = 0xCB;
-    pub const PROGRAM_NEXT: u8 = 0xCA;
-    pub const PROGRAM_MAX: u8 = 0xC9;
-    pub const PROGRAM_VERIFY: u8 = 0xC8;
-    pub const WRITE_DAQ_MULTIPLE: u8 = 0xC7;
-    pub const TIME_CORRELATION_PROPERTIES: u8 = 0xC6;
-
-    /// Packet identifiers slave -> master.
-    pub const PID_RES: u8 = 0xFF;
-    pub const PID_ERR: u8 = 0xFE;
-    pub const PID_EV: u8 = 0xFD;
-    pub const PID_SERV: u8 = 0xFC;
-}
+/// The command codes and the packet identifiers, from `xcp-wire`.
+pub use xcp_wire::{cmd, pid};
 
 /// Name of an XCP error code (ERR_*).
 pub fn error_name(code: u8) -> &'static str {
-    match code {
-        0x00 => "ERR_CMD_SYNCH",
-        0x10 => "ERR_CMD_BUSY",
-        0x11 => "ERR_DAQ_ACTIVE",
-        0x12 => "ERR_PGM_ACTIVE",
-        0x20 => "ERR_CMD_UNKNOWN",
-        0x21 => "ERR_CMD_SYNTAX",
-        0x22 => "ERR_OUT_OF_RANGE",
-        0x23 => "ERR_WRITE_PROTECTED",
-        0x24 => "ERR_ACCESS_DENIED",
-        0x25 => "ERR_ACCESS_LOCKED",
-        0x26 => "ERR_PAGE_NOT_VALID",
-        0x27 => "ERR_MODE_NOT_VALID",
-        0x28 => "ERR_SEGMENT_NOT_VALID",
-        0x29 => "ERR_SEQUENCE",
-        0x2A => "ERR_DAQ_CONFIG",
-        0x30 => "ERR_MEMORY_OVERFLOW",
-        0x31 => "ERR_GENERIC",
-        0x32 => "ERR_VERIFY",
-        0x33 => "ERR_RESOURCE_TEMPORARY_NOT_ACCESSIBLE",
-        _ => "ERR_UNKNOWN_CODE",
-    }
+    ErrorCode::from_code(code).map_or("ERR_UNKNOWN_CODE", ErrorCode::name)
 }
 
 #[derive(Debug)]
@@ -288,35 +205,25 @@ impl XcpMaster {
     }
 
     // ------------------------------------------------------------ byte order helpers
-    pub fn put_u16(&self, v: u16) -> [u8; 2] {
+    /// The byte order of the slave, known after CONNECT.
+    pub fn byte_order(&self) -> ByteOrder {
         if self.info.big_endian {
-            v.to_be_bytes()
+            ByteOrder::Big
         } else {
-            v.to_le_bytes()
+            ByteOrder::Little
         }
+    }
+    pub fn put_u16(&self, v: u16) -> [u8; 2] {
+        self.byte_order().bytes16(v)
     }
     pub fn put_u32(&self, v: u32) -> [u8; 4] {
-        if self.info.big_endian {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
-        }
+        self.byte_order().bytes32(v)
     }
     pub fn get_u16(&self, b: &[u8]) -> u16 {
-        let a = [b[0], b[1]];
-        if self.info.big_endian {
-            u16::from_be_bytes(a)
-        } else {
-            u16::from_le_bytes(a)
-        }
+        self.byte_order().u16([b[0], b[1]])
     }
     pub fn get_u32(&self, b: &[u8]) -> u32 {
-        let a = [b[0], b[1], b[2], b[3]];
-        if self.info.big_endian {
-            u32::from_be_bytes(a)
-        } else {
-            u32::from_le_bytes(a)
-        }
+        self.byte_order().u32([b[0], b[1], b[2], b[3]])
     }
 
     // ------------------------------------------------------------ core exchange
@@ -336,19 +243,60 @@ impl XcpMaster {
             let Some(p) = self.transport.recv(left)? else {
                 return Err(XcpError::Timeout { command });
             };
-            match p[0] {
-                cmd::PID_RES => return Ok(p),
-                cmd::PID_ERR => {
+            match PacketKind::of(p[0]) {
+                PacketKind::Response => return Ok(p),
+                PacketKind::Error => {
                     return Err(XcpError::Slave {
                         command,
-                        code: p.get(1).copied().unwrap_or(0x31),
+                        code: p.get(1).copied().unwrap_or(ErrorCode::Generic.code()),
                     });
                 }
-                cmd::PID_EV => self.events.push_back(p),
-                cmd::PID_SERV => {}
-                _ => self.dto_queue.push_back((Instant::now(), p)),
+                PacketKind::Event => self.events.push_back(p),
+                PacketKind::Service => {}
+                PacketKind::Daq(_) => self.dto_queue.push_back((Instant::now(), p)),
             }
         }
+    }
+
+    /// Send a command and wait for its positive response, which is returned
+    /// as it came. The command is written in the slave's byte order.
+    pub fn request(&mut self, command: &Command) -> Result<Vec<u8>> {
+        // The longest: WRITE_DAQ_MULTIPLE with 255 elements.
+        let mut packet = [0u8; 2 + 255 * DaqElement::SIZE];
+        let n = command
+            .encode(self.byte_order(), &mut packet)
+            .ok_or_else(|| XcpError::Unsupported("command longer than a packet".into()))?;
+        self.command(&packet[..n])
+    }
+
+    /// Read the response `packet` to `command`.
+    fn reply<'a>(&self, command: &Command, packet: &'a [u8]) -> Result<Response<'a>> {
+        Response::parse(command, packet, self.byte_order()).map_err(|e| match e {
+            ReplyError::Negative(code) => XcpError::Slave {
+                command: command.code(),
+                code,
+            },
+            ReplyError::TooShort | ReplyError::NotAResponse => XcpError::Malformed {
+                command: command.code(),
+                detail: format!("{} bytes: too short", packet.len()),
+            },
+        })
+    }
+
+    /// Send a command, read its response and take from it what `pick`
+    /// wants.
+    fn ask<T>(&mut self, command: Command, pick: impl FnOnce(Response) -> Option<T>) -> Result<T> {
+        let packet = self.request(&command)?;
+        let response = self.reply(&command, &packet)?;
+        pick(response).ok_or_else(|| XcpError::Malformed {
+            command: command.code(),
+            detail: "not the response to this command".into(),
+        })
+    }
+
+    /// Send a command whose response carries nothing.
+    fn tell(&mut self, command: Command) -> Result<()> {
+        self.request(&command).map(|_| ())
     }
 
     fn expect_len(command: u8, r: &[u8], n: usize) -> Result<()> {
@@ -368,10 +316,11 @@ impl XcpMaster {
         loop {
             match self.transport.recv(wait)? {
                 Some(p) => {
-                    match p[0] {
-                        cmd::PID_EV => self.events.push_back(p),
-                        cmd::PID_RES | cmd::PID_ERR | cmd::PID_SERV => {} // stray response
-                        _ => self.dto_queue.push_back((Instant::now(), p)),
+                    match PacketKind::of(p[0]) {
+                        PacketKind::Event => self.events.push_back(p),
+                        // a stray response
+                        PacketKind::Response | PacketKind::Error | PacketKind::Service => {}
+                        PacketKind::Daq(_) => self.dto_queue.push_back((Instant::now(), p)),
                     }
                     wait = Duration::ZERO;
                     if self.dto_queue.len() > 4096 {
@@ -394,56 +343,62 @@ impl XcpMaster {
     // ------------------------------------------------------------ standard commands
 
     pub fn connect(&mut self) -> Result<ConnectInfo> {
-        let r = self.command(&[cmd::CONNECT, 0x00])?;
-        Self::expect_len(cmd::CONNECT, &r, 8)?;
-        let big_endian = r[2] & 0x01 != 0;
-        let max_dto = if big_endian {
-            u16::from_be_bytes([r[4], r[5]])
-        } else {
-            u16::from_le_bytes([r[4], r[5]])
-        };
+        let c = self.ask(Command::Connect { mode: 0 }, |r| match r {
+            Response::Connect(c) => Some(c),
+            _ => None,
+        })?;
+        let big_endian = c.byte_order == ByteOrder::Big;
         self.info = ConnectInfo {
-            resource: r[1],
-            comm_mode_basic: r[2],
+            resource: c.resource,
+            comm_mode_basic: c.comm_mode | big_endian as u8,
             big_endian,
-            address_granularity: 1 << ((r[2] >> 1) & 0x03),
-            max_cto: r[3].max(8),
-            max_dto: max_dto.max(8),
-            protocol_version: r[6],
-            transport_version: r[7],
+            address_granularity: 1 << ((c.comm_mode >> 1) & 0x03),
+            max_cto: c.max_cto.max(8),
+            max_dto: c.max_dto.max(8),
+            protocol_version: c.protocol_version,
+            transport_version: c.transport_version,
         };
         self.connected = true;
         Ok(self.info.clone())
     }
 
     pub fn disconnect(&mut self) -> Result<()> {
-        let r = self.command(&[cmd::DISCONNECT]);
+        let r = self.tell(Command::Disconnect);
         self.connected = false;
-        r.map(|_| ())
+        r
     }
 
     /// Returns (session status, protection status, session configuration id).
     pub fn get_status(&mut self) -> Result<(u8, u8, u16)> {
-        let r = self.command(&[cmd::GET_STATUS])?;
-        Self::expect_len(cmd::GET_STATUS, &r, 6)?;
-        Ok((r[1], r[2], self.get_u16(&r[4..6])))
+        self.ask(Command::GetStatus, |r| match r {
+            Response::Status(s) => Some((s.session, s.protection, s.session_id)),
+            _ => None,
+        })
     }
 
     /// SYNCH: the slave always answers with ERR_CMD_SYNCH, which is success here.
     pub fn synch(&mut self) -> Result<()> {
-        match self.command(&[cmd::SYNCH]) {
-            Ok(_) | Err(XcpError::Slave { code: 0x00, .. }) => Ok(()),
+        match self.tell(Command::Synch) {
+            Ok(()) => Ok(()),
+            Err(XcpError::Slave { code, .. }) if code == ErrorCode::CmdSynch.code() => Ok(()),
             Err(e) => Err(e),
         }
     }
 
     /// GET_ID: identification string (type 1 = ASAM-MC2 file name without path).
     pub fn get_id(&mut self, id_type: u8) -> Result<String> {
-        let r = self.command(&[cmd::GET_ID, id_type])?;
-        Self::expect_len(cmd::GET_ID, &r, 8)?;
-        let len = self.get_u32(&r[4..8]) as usize;
-        let data = if r[1] & 0x01 != 0 {
-            r.get(8..8 + len).map(|s| s.to_vec()).unwrap_or_default()
+        let command = Command::GetId { kind: id_type };
+        let packet = self.request(&command)?;
+        let Response::Id(id) = self.reply(&command, &packet)? else {
+            unreachable!("the response to GET_ID is an Id");
+        };
+        let len = id.length as usize;
+        let data = if id.mode & 0x01 != 0 {
+            // Transfer mode: the identification follows in this packet.
+            packet
+                .get(8..8 + len)
+                .map(|s| s.to_vec())
+                .unwrap_or_default()
         } else {
             self.upload(len)?
         };
@@ -453,9 +408,10 @@ impl XcpMaster {
     }
 
     pub fn set_mta(&mut self, addr: u32, ext: u8) -> Result<()> {
-        let a = self.put_u32(addr);
-        self.command(&[cmd::SET_MTA, 0, 0, ext, a[0], a[1], a[2], a[3]])
-            .map(|_| ())
+        self.tell(Command::SetMta {
+            address: addr,
+            extension: ext,
+        })
     }
 
     /// Largest UPLOAD payload per packet.
@@ -472,9 +428,11 @@ impl XcpMaster {
         let mut out = Vec::with_capacity(len);
         while out.len() < len {
             let n = (len - out.len()).min(self.max_upload_chunk());
-            let r = self.command(&[cmd::UPLOAD, n as u8])?;
-            Self::expect_len(cmd::UPLOAD, &r, 1 + n)?;
-            out.extend_from_slice(&r[1..1 + n]);
+            let part = self.ask(Command::Upload { count: n as u8 }, |r| match r {
+                Response::Data(d) => Some(d.to_vec()),
+                _ => None,
+            })?;
+            out.extend(part);
         }
         Ok(out)
     }
@@ -486,11 +444,15 @@ impl XcpMaster {
             return Ok(Vec::new());
         }
         if len <= self.max_upload_chunk() {
-            let a = self.put_u32(addr);
-            let r =
-                self.command(&[cmd::SHORT_UPLOAD, len as u8, 0, ext, a[0], a[1], a[2], a[3]])?;
-            Self::expect_len(cmd::SHORT_UPLOAD, &r, 1 + len)?;
-            return Ok(r[1..1 + len].to_vec());
+            let command = Command::ShortUpload {
+                count: len as u8,
+                address: addr,
+                extension: ext,
+            };
+            return self.ask(command, |r| match r {
+                Response::Data(d) => Some(d.to_vec()),
+                _ => None,
+            });
         }
         self.set_mta(addr, ext)?;
         self.upload(len)
@@ -503,11 +465,10 @@ impl XcpMaster {
         }
         self.set_mta(addr, ext)?;
         for chunk in data.chunks(self.max_download_chunk()) {
-            let mut p = Vec::with_capacity(chunk.len() + 2);
-            p.push(cmd::DOWNLOAD);
-            p.push(chunk.len() as u8);
-            p.extend_from_slice(chunk);
-            self.command(&p)?;
+            self.tell(Command::Download {
+                count: chunk.len() as u8,
+                data: chunk,
+            })?;
         }
         Ok(())
     }
@@ -515,35 +476,39 @@ impl XcpMaster {
     // ------------------------------------------------------------ DAQ commands
 
     pub fn get_daq_info(&mut self) -> Result<DaqInfo> {
-        let r = self.command(&[cmd::GET_DAQ_PROCESSOR_INFO])?;
-        Self::expect_len(cmd::GET_DAQ_PROCESSOR_INFO, &r, 8)?;
+        let p = self.ask(Command::GetDaqProcessorInfo, |r| match r {
+            Response::DaqProcessorInfo(p) => Some(p),
+            _ => None,
+        })?;
         let mut d = DaqInfo {
-            properties: r[1],
-            max_daq: self.get_u16(&r[2..4]),
-            max_event_channel: self.get_u16(&r[4..6]),
-            min_daq: r[6],
-            key_byte: r[7],
+            properties: p.properties,
+            max_daq: p.max_daq,
+            max_event_channel: p.max_event,
+            min_daq: p.min_daq,
+            key_byte: p.key,
             granularity_odt_entry: 1,
             max_odt_entry_size: 0xFF,
             ..Default::default()
         };
         // Resolution info is optional; keep permissive defaults if it is missing.
-        if let Ok(r) = self.command(&[cmd::GET_DAQ_RESOLUTION_INFO])
-            && r.len() >= 8
-        {
-            d.granularity_odt_entry = r[1].max(1);
-            d.max_odt_entry_size = r[2].max(1);
-            d.timestamp_mode = r[5];
-            d.timestamp_ticks = self.get_u16(&r[6..8]);
+        if let Ok(r) = self.ask(Command::GetDaqResolutionInfo, |r| match r {
+            Response::DaqResolutionInfo(r) => Some(r),
+            _ => None,
+        }) {
+            d.granularity_odt_entry = r.granularity_daq.max(1);
+            d.max_odt_entry_size = r.max_size_daq.max(1);
+            d.timestamp_mode = r.timestamp_mode;
+            d.timestamp_ticks = r.timestamp_ticks;
         }
         Ok(d)
     }
 
     pub fn get_daq_event_info(&mut self, channel: u16) -> Result<DaqEventInfo> {
-        let c = self.put_u16(channel);
-        let r = self.command(&[cmd::GET_DAQ_EVENT_INFO, 0, c[0], c[1]])?;
-        Self::expect_len(cmd::GET_DAQ_EVENT_INFO, &r, 7)?;
-        let name_len = r[3] as usize;
+        let e = self.ask(Command::GetDaqEventInfo { event: channel }, |r| match r {
+            Response::DaqEventInfo(e) => Some(e),
+            _ => None,
+        })?;
+        let name_len = e.name_length as usize;
         let name = if name_len > 0 {
             match self.upload(name_len) {
                 Ok(b) => String::from_utf8_lossy(&b)
@@ -561,11 +526,11 @@ impl XcpMaster {
             } else {
                 name
             },
-            properties: r[1],
-            max_daq_list: r[2],
-            time_cycle: r[4],
-            time_unit: r[5],
-            priority: r[6],
+            properties: e.properties,
+            max_daq_list: e.max_daq_list,
+            time_cycle: e.cycle,
+            time_unit: e.unit,
+            priority: e.priority,
         })
     }
 
@@ -577,31 +542,34 @@ impl XcpMaster {
     }
 
     pub fn free_daq(&mut self) -> Result<()> {
-        self.command(&[cmd::FREE_DAQ]).map(|_| ())
+        self.tell(Command::FreeDaq)
     }
     pub fn alloc_daq(&mut self, count: u16) -> Result<()> {
-        let c = self.put_u16(count);
-        self.command(&[cmd::ALLOC_DAQ, 0, c[0], c[1]]).map(|_| ())
+        self.tell(Command::AllocDaq { count })
     }
     pub fn alloc_odt(&mut self, daq: u16, odt_count: u8) -> Result<()> {
-        let d = self.put_u16(daq);
-        self.command(&[cmd::ALLOC_ODT, 0, d[0], d[1], odt_count])
-            .map(|_| ())
+        self.tell(Command::AllocOdt {
+            daq,
+            count: odt_count,
+        })
     }
     pub fn alloc_odt_entry(&mut self, daq: u16, odt: u8, entries: u8) -> Result<()> {
-        let d = self.put_u16(daq);
-        self.command(&[cmd::ALLOC_ODT_ENTRY, 0, d[0], d[1], odt, entries])
-            .map(|_| ())
+        self.tell(Command::AllocOdtEntry {
+            daq,
+            odt,
+            count: entries,
+        })
     }
     pub fn set_daq_ptr(&mut self, daq: u16, odt: u8, entry: u8) -> Result<()> {
-        let d = self.put_u16(daq);
-        self.command(&[cmd::SET_DAQ_PTR, 0, d[0], d[1], odt, entry])
-            .map(|_| ())
+        self.tell(Command::SetDaqPtr { daq, odt, entry })
     }
     pub fn write_daq(&mut self, size: u8, ext: u8, addr: u32) -> Result<()> {
-        let a = self.put_u32(addr);
-        self.command(&[cmd::WRITE_DAQ, 0xFF, size, ext, a[0], a[1], a[2], a[3]])
-            .map(|_| ())
+        self.tell(Command::WriteDaq(DaqElement {
+            bit: 0xFF,
+            size,
+            extension: ext,
+            address: addr,
+        }))
     }
     pub fn set_daq_list_mode(
         &mut self,
@@ -611,125 +579,137 @@ impl XcpMaster {
         prescaler: u8,
         priority: u8,
     ) -> Result<()> {
-        let d = self.put_u16(daq);
-        let e = self.put_u16(event);
-        self.command(&[
-            cmd::SET_DAQ_LIST_MODE,
+        self.tell(Command::SetDaqListMode {
             mode,
-            d[0],
-            d[1],
-            e[0],
-            e[1],
-            prescaler.max(1),
+            daq,
+            event,
+            prescaler: prescaler.max(1),
             priority,
-        ])
-        .map(|_| ())
+        })
     }
     /// mode: 0 = stop, 1 = start, 2 = select. Returns FIRST_PID.
     pub fn start_stop_daq_list(&mut self, mode: u8, daq: u16) -> Result<u8> {
-        let d = self.put_u16(daq);
-        let r = self.command(&[cmd::START_STOP_DAQ_LIST, mode, d[0], d[1]])?;
-        Ok(r.get(1).copied().unwrap_or(0))
+        let command = Command::StartStopDaqList { mode, daq };
+        let packet = self.request(&command)?;
+        // A slave that leaves FIRST_PID out is taken to mean 0.
+        Ok(match self.reply(&command, &packet) {
+            Ok(Response::FirstPid(first)) => first,
+            _ => 0,
+        })
     }
     /// mode: 0 = stop all, 1 = start selected, 2 = stop selected.
     pub fn start_stop_synch(&mut self, mode: u8) -> Result<()> {
-        self.command(&[cmd::START_STOP_SYNCH, mode]).map(|_| ())
+        self.tell(Command::StartStopSynch { mode })
     }
     pub fn get_daq_clock(&mut self) -> Result<u32> {
-        let r = self.command(&[cmd::GET_DAQ_CLOCK])?;
-        Self::expect_len(cmd::GET_DAQ_CLOCK, &r, 8)?;
-        Ok(self.get_u32(&r[4..8]))
+        self.ask(Command::GetDaqClock, |r| match r {
+            Response::DaqClock(t) => Some(t),
+            _ => None,
+        })
     }
 
     /// SET_REQUEST. `mode` bits 0..2 are the store/clear requests.
     pub fn set_request(&mut self, mode: u8, session_id: u16) -> Result<()> {
-        let id = self.put_u16(session_id);
-        self.command(&[cmd::SET_REQUEST, mode, id[0], id[1]])
-            .map(|_| ())
+        self.tell(Command::SetRequest { mode, session_id })
     }
 
     /// GET_SEED. Returns the seed bytes. An empty seed means the resource is not protected.
     pub fn get_seed(&mut self, mode: u8, resource: u8) -> Result<Vec<u8>> {
-        let r = self.command(&[cmd::GET_SEED, mode, resource])?;
-        Self::expect_len(cmd::GET_SEED, &r, 2)?;
-        let n = r[1] as usize;
-        if r.len() >= 2 + n {
-            Ok(r[2..2 + n].to_vec())
+        let (remaining, seed) = self.ask(Command::GetSeed { mode, resource }, |r| match r {
+            Response::Seed(s) => Some((s.remaining as usize, s.seed.to_vec())),
+            _ => None,
+        })?;
+        if seed.len() >= remaining {
+            Ok(seed)
         } else {
-            self.upload(n)
+            self.upload(remaining)
         }
     }
 
     /// UNLOCK. Returns the protection status byte.
     pub fn unlock(&mut self, key: &[u8]) -> Result<u8> {
-        let mut p = Vec::with_capacity(2 + key.len());
-        p.push(cmd::UNLOCK);
-        p.push(key.len() as u8);
-        p.extend_from_slice(key);
-        let r = self.command(&p)?;
-        Self::expect_len(cmd::UNLOCK, &r, 2)?;
-        Ok(r[1])
+        let command = Command::Unlock {
+            remaining: key.len() as u8,
+            key,
+        };
+        self.ask(command, |r| match r {
+            Response::Protection(status) => Some(status),
+            _ => None,
+        })
     }
 
     pub fn transport_layer_cmd(&mut self, sub: &[u8]) -> Result<Vec<u8>> {
-        let mut p = vec![cmd::TRANSPORT_LAYER_CMD];
-        p.extend_from_slice(sub);
-        self.command(&p)
+        self.request(&Command::TransportLayerCmd { data: sub })
     }
 
     pub fn user_cmd(&mut self, sub: &[u8]) -> Result<Vec<u8>> {
-        let mut p = vec![cmd::USER_CMD];
-        p.extend_from_slice(sub);
-        self.command(&p)
+        self.request(&Command::UserCmd { data: sub })
     }
 
     pub fn download_next(&mut self, data: &[u8]) -> Result<()> {
-        let mut p = vec![cmd::DOWNLOAD_NEXT, data.len() as u8];
-        p.extend_from_slice(data);
-        self.command(&p).map(|_| ())
+        let mut counted = vec![data.len() as u8];
+        counted.extend_from_slice(data);
+        self.tell(Command::DownloadNext { data: &counted })
     }
 
     pub fn download_max(&mut self, data: &[u8]) -> Result<()> {
-        let mut p = vec![cmd::DOWNLOAD_MAX];
-        p.extend_from_slice(data);
-        self.command(&p).map(|_| ())
+        self.tell(Command::DownloadMax { data })
     }
 
     /// MODIFY_BITS at the current MTA. `shift` is 0..31.
     pub fn modify_bits(&mut self, shift: u8, and_mask: u16, xor_mask: u16) -> Result<()> {
-        let a = self.put_u16(and_mask);
-        let x = self.put_u16(xor_mask);
-        self.command(&[cmd::MODIFY_BITS, shift, a[0], a[1], x[0], x[1]])
-            .map(|_| ())
+        self.tell(Command::ModifyBits {
+            shift,
+            and_mask,
+            xor_mask,
+        })
     }
 
     /// GET_PAG_PROCESSOR_INFO: (max segments, properties).
     pub fn get_pag_processor_info(&mut self) -> Result<(u8, u8)> {
-        let r = self.command(&[cmd::GET_PAG_PROCESSOR_INFO])?;
-        Self::expect_len(cmd::GET_PAG_PROCESSOR_INFO, &r, 3)?;
-        Ok((r[1], r[2]))
+        self.ask(Command::GetPagProcessorInfo, |r| match r {
+            Response::PagProcessorInfo {
+                max_segment,
+                properties,
+            } => Some((max_segment, properties)),
+            _ => None,
+        })
     }
 
+    /// GET_SEGMENT_INFO. Returns the raw positive response: `xcp-wire` does
+    /// not model it.
     pub fn get_segment_info(&mut self, mode: u8, segment: u8) -> Result<Vec<u8>> {
-        let r = self.command(&[cmd::GET_SEGMENT_INFO, mode, segment, 0, 0, 0])?;
-        Self::expect_len(cmd::GET_SEGMENT_INFO, &r, 8)?;
+        let command = Command::GetSegmentInfo {
+            mode,
+            segment,
+            info: 0,
+            mapping: 0,
+        };
+        let r = self.request(&command)?;
+        Self::expect_len(command.code(), &r, 8)?;
         Ok(r)
     }
 
     pub fn get_page_info(&mut self, segment: u8, page: u8) -> Result<(u8, u8)> {
-        let r = self.command(&[cmd::GET_PAGE_INFO, 0, segment, page])?;
-        Self::expect_len(cmd::GET_PAGE_INFO, &r, 3)?;
-        Ok((r[1], r[2]))
+        self.ask(Command::GetPageInfo { segment, page }, |r| match r {
+            Response::PageInfo {
+                properties,
+                init_segment,
+            } => Some((properties, init_segment)),
+            _ => None,
+        })
     }
 
     pub fn set_segment_mode(&mut self, mode: u8, segment: u8) -> Result<()> {
-        self.command(&[cmd::SET_SEGMENT_MODE, mode, segment])
-            .map(|_| ())
+        self.tell(Command::SetSegmentMode { mode, segment })
     }
 
+    /// GET_SEGMENT_MODE. The mode is taken from the byte after the packet
+    /// identifier, where the C server puts it.
     pub fn get_segment_mode(&mut self, segment: u8) -> Result<u8> {
-        let r = self.command(&[cmd::GET_SEGMENT_MODE, 0, segment])?;
-        Self::expect_len(cmd::GET_SEGMENT_MODE, &r, 2)?;
+        let command = Command::GetSegmentMode { segment };
+        let r = self.request(&command)?;
+        Self::expect_len(command.code(), &r, 2)?;
         Ok(r[1])
     }
 
@@ -740,48 +720,63 @@ impl XcpMaster {
         dst_seg: u8,
         dst_page: u8,
     ) -> Result<()> {
-        self.command(&[cmd::COPY_CAL_PAGE, src_seg, src_page, dst_seg, dst_page])
-            .map(|_| ())
+        self.tell(Command::CopyCalPage {
+            source_segment: src_seg,
+            source_page: src_page,
+            destination_segment: dst_seg,
+            destination_page: dst_page,
+        })
     }
 
     pub fn clear_daq_list(&mut self, daq: u16) -> Result<()> {
-        let d = self.put_u16(daq);
-        self.command(&[cmd::CLEAR_DAQ_LIST, 0, d[0], d[1]])
-            .map(|_| ())
+        self.tell(Command::ClearDaqList { daq })
     }
 
     /// READ_DAQ at the current DAQ pointer. Returns (bit offset, size, extension, address).
     pub fn read_daq(&mut self) -> Result<(u8, u8, u8, u32)> {
-        let r = self.command(&[cmd::READ_DAQ])?;
-        Self::expect_len(cmd::READ_DAQ, &r, 8)?;
-        Ok((r[1], r[2], r[3], self.get_u32(&r[4..8])))
+        self.ask(Command::ReadDaq, |r| match r {
+            Response::DaqEntry(e) => Some((e.bit, e.size, e.extension, e.address)),
+            _ => None,
+        })
     }
 
     pub fn get_daq_list_info(&mut self, daq: u16) -> Result<Vec<u8>> {
-        let d = self.put_u16(daq);
-        self.command(&[cmd::GET_DAQ_LIST_INFO, 0, d[0], d[1]])
+        self.request(&Command::GetDaqListInfo { daq })
     }
 
     /// PROGRAM_START through PROGRAM_VERIFY. This slave does not offer PGM.
     pub fn program_command(&mut self, command: u8, payload: &[u8]) -> Result<Vec<u8>> {
-        let mut p = vec![command];
-        p.extend_from_slice(payload);
-        self.command(&p)
+        self.request(&Command::Program {
+            code: command,
+            data: payload,
+        })
     }
 
     pub fn write_daq_multiple(&mut self, entries: &[(u8, u8, u8, u32)]) -> Result<()> {
-        let mut p = vec![cmd::WRITE_DAQ_MULTIPLE, entries.len() as u8];
-        for &(bit, size, ext, addr) in entries {
-            let a = self.put_u32(addr);
-            p.extend_from_slice(&[bit, size, ext, a[0], a[1], a[2], a[3]]);
-        }
-        self.command(&p).map(|_| ())
+        let order = self.byte_order();
+        let bytes: Vec<u8> = entries
+            .iter()
+            .flat_map(|&(bit, size, extension, address)| {
+                DaqElement {
+                    bit,
+                    size,
+                    extension,
+                    address,
+                }
+                .encode(order)
+            })
+            .collect();
+        self.tell(Command::WriteDaqMultiple {
+            count: entries.len() as u8,
+            elements: DaqElements::new(&bytes, order),
+        })
     }
 
     /// TIME_CORRELATION_PROPERTIES. Returns the raw positive response.
     pub fn time_correlation_properties(&mut self) -> Result<Vec<u8>> {
-        let r = self.command(&[cmd::TIME_CORRELATION_PROPERTIES])?;
-        Self::expect_len(cmd::TIME_CORRELATION_PROPERTIES, &r, 8)?;
+        let command = Command::TimeCorrelationProperties { data: &[] };
+        let r = self.request(&command)?;
+        Self::expect_len(command.code(), &r, 8)?;
         Ok(r)
     }
 }
