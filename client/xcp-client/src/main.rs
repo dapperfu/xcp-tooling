@@ -159,7 +159,15 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
         .selected_text(&app.kind)
         .show_ui(ui, |ui| {
             for kind in ["Simulator", "TCP", "Serial", "SocketCAN"] {
-                ui.selectable_value(&mut app.kind, kind.into(), kind);
+                if ui
+                    .selectable_value(&mut app.kind, kind.into(), kind)
+                    .changed()
+                {
+                    app.target = list_devices(kind)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| default_target(kind).into());
+                }
             }
         });
     ui.label(match app.kind.as_str() {
@@ -168,6 +176,16 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
         "Simulator" => "Ignored for the built-in slave",
         _ => "Host:port",
     });
+    let devices = list_devices(&app.kind);
+    if !devices.is_empty() {
+        egui::ComboBox::from_label("Device")
+            .selected_text(&app.target)
+            .show_ui(ui, |ui| {
+                for dev in &devices {
+                    ui.selectable_value(&mut app.target, dev.clone(), dev);
+                }
+            });
+    }
     ui.text_edit_singleline(&mut app.target);
     if ui.button("Open A2L or MAP").clicked()
         && let Some(path) = rfd::FileDialog::new().pick_file()
@@ -336,6 +354,49 @@ fn simulator_module() -> Module {
         "#,
     )
     .expect("built-in A2L")
+}
+
+/// Default target text for a transport with no enumerable devices.
+fn default_target(kind: &str) -> &'static str {
+    match kind {
+        "TCP" | "Simulator" => "127.0.0.1:5555",
+        "Serial" => "/dev/ttyUSB0",
+        "SocketCAN" => "can0",
+        _ => "",
+    }
+}
+
+/// Devices present on this host for the selected transport, sorted by name.
+/// SocketCAN lists every CAN-type netdev (ARPHRD_CAN = 280), vcan included;
+/// Serial lists USB, ACM and on-board UART tty nodes.
+fn list_devices(kind: &str) -> Vec<String> {
+    let mut out: Vec<String> = match kind {
+        "SocketCAN" => std::fs::read_dir("/sys/class/net")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                std::fs::read_to_string(e.path().join("type"))
+                    .is_ok_and(|t| t.trim() == "280")
+            })
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect(),
+        "Serial" => std::fs::read_dir("/dev")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| {
+                ["ttyUSB", "ttyACM", "ttyAMA", "ttyTHS", "rfcomm"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+            })
+            .map(|n| format!("/dev/{n}"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    out.sort();
+    out
 }
 
 fn open_transport(kind: &str, target: &str) -> Result<Box<dyn Transport>, String> {
