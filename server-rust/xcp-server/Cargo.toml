@@ -43,6 +43,10 @@ required-features = ["std", "macros"]
 name = "can_demo"
 required-features = ["std", "macros"]
 
+[[example]]
+name = "signals_can"
+required-features = ["std", "macros"]
+
 [[test]]
 name = "transports"
 required-features = ["std"]
