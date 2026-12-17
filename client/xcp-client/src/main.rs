@@ -38,6 +38,8 @@ struct Shared {
     events: Vec<String>,
     daq_lines: Vec<String>,
     t0: Option<Instant>,
+    /// Samples kept per measurement; older ones are dropped.
+    max_samples: usize,
 }
 
 impl Shared {
@@ -121,6 +123,7 @@ fn main() -> eframe::Result {
         events: Vec::new(),
         daq_lines: Vec::new(),
         t0: None,
+        max_samples: 500,
     }));
     let (tx, rx) = std::sync::mpsc::channel();
     let worker_shared = Arc::clone(&shared);
@@ -250,6 +253,15 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
                 .speed(0.5)
                 .suffix(" s"),
         );
+        ui.separator();
+        ui.label("Samples");
+        let mut g = app.shared.lock().unwrap();
+        ui.add(
+            egui::DragValue::new(&mut g.max_samples)
+                .range(10..=1_000_000)
+                .speed(10),
+        )
+        .on_hover_text("Samples kept per measurement");
     });
     egui::ScrollArea::vertical()
         .max_height(160.0)
@@ -605,10 +617,11 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         let le = module.as_ref().map(|m| m.little_endian).unwrap_or(true);
                         let v = decode_value(&s.data, &dtype, le);
                         g.values.insert(s.id, v);
+                        let max = g.max_samples;
                         let series = g.samples.entry(s.id).or_default();
                         series.push([t, v]);
-                        if series.len() > 500 {
-                            series.drain(0..series.len() - 500);
+                        if series.len() > max {
+                            series.drain(0..series.len() - max);
                         }
                     }
                 }
