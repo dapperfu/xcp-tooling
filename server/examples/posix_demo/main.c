@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <time.h>
 #include "xcp.h"
@@ -40,6 +41,12 @@ static int64_t now_us(void)
 
 int main(int argc, char **argv)
 {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            printf("Usage: %s [port]\n\nArguments:\n  port         TCP/UDP port to listen on (default: 5555)\n\nOptions:\n  -h, --help   show this help\n", argv[0]);
+            return 0;
+        }
+    }
     uint16_t port = (uint16_t)(argc > 1 ? atoi(argv[1]) : 5555);
     int64_t next;
     uint32_t tick = 0;
