@@ -57,6 +57,10 @@ struct XcpApp {
     target: String,
     selected: Vec<bool>,
     cal_text: HashMap<usize, String>,
+    /// Keep the plot's time axis on the newest samples.
+    auto_scroll: bool,
+    /// Seconds of history shown while auto scrolling.
+    window_s: f64,
 }
 
 #[derive(Clone, PartialEq)]
@@ -135,6 +139,8 @@ fn main() -> eframe::Result {
         target: "127.0.0.1:5555".into(),
         selected: Vec::new(),
         cal_text: HashMap::new(),
+        auto_scroll: true,
+        window_s: 5.0,
     };
     if let Some(path) = a2l_arg() {
         load_module(&mut app, &path);
@@ -235,6 +241,15 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
                 .collect();
             let _ = app.tx.send(Command::Start { selected });
         }
+        ui.separator();
+        ui.checkbox(&mut app.auto_scroll, "Auto scroll");
+        ui.add_enabled(
+            app.auto_scroll,
+            egui::DragValue::new(&mut app.window_s)
+                .range(0.5..=600.0)
+                .speed(0.5)
+                .suffix(" s"),
+        );
     });
     egui::ScrollArea::vertical()
         .max_height(160.0)
@@ -251,7 +266,16 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
             }
         });
     let samples = app.shared.lock().unwrap().samples.clone();
-    Plot::new("meas").height(280.0).show(ui, |plot| {
+    let latest = samples
+        .iter()
+        .filter(|(i, _)| app.selected.get(**i).copied().unwrap_or(false))
+        .filter_map(|(_, pts)| pts.last().map(|p| p[0]))
+        .fold(None, |acc: Option<f64>, t| {
+            Some(acc.map_or(t, |a| a.max(t)))
+        });
+    let auto_scroll = app.auto_scroll;
+    let window_s = app.window_s;
+    let shown = Plot::new("meas").height(280.0).show(ui, |plot| {
         for (i, m) in module.measurements.iter().enumerate() {
             if !app.selected[i] {
                 continue;
@@ -260,7 +284,17 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
                 plot.line(Line::new(&m.name, PlotPoints::from(pts.clone())));
             }
         }
+        if auto_scroll && let Some(t) = latest {
+            // Follow the newest sample; keep the y axis fitted to the data.
+            plot.set_plot_bounds_x((t - window_s).max(0.0)..=t.max(window_s));
+            plot.set_auto_bounds([false, true]);
+        }
     });
+    // Panning or zooming the time axis by hand stops following the clock.
+    let r = &shown.response;
+    if r.dragged() || (r.hovered() && ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO)) {
+        app.auto_scroll = false;
+    }
 }
 
 fn cal_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
@@ -356,8 +390,7 @@ fn list_devices(kind: &str) -> Vec<String> {
             .flatten()
             .flatten()
             .filter(|e| {
-                std::fs::read_to_string(e.path().join("type"))
-                    .is_ok_and(|t| t.trim() == "280")
+                std::fs::read_to_string(e.path().join("type")).is_ok_and(|t| t.trim() == "280")
             })
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect(),
