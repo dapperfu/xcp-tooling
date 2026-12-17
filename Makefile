@@ -25,12 +25,15 @@ SERVER_DIR   := server
 SERVER_BUILD := $(SERVER_DIR)/build
 RUST_DIR     := server-rust
 RUST_DEMO    := $(RUST_DIR)/target/release/examples/posix_demo
+SIGNALS      := $(RUST_DIR)/target/release/examples/signals_can
+SIGNALS_A2L  := $(RUST_DIR)/xcp-server/examples/signals_can.a2l
+CAN_IF       ?= vcan0
 CLIENT_DIR   := client
 
 .DEFAULT_GOAL := help
 
 .PHONY: help all build server server-rust client test test-server \
-        test-server-rust test-client demo demo-rust run install deb setup \
+        test-server-rust test-client demo demo-rust signals demo-signals vcan run install deb setup \
         fmt fmt-check lint check submodules clean
 
 help: ## List the targets
@@ -81,6 +84,18 @@ demo: server ## Run the demo ECU on TCP and UDP port PORT (stop with Ctrl-C)
 
 demo-rust: server-rust ## The same demo ECU from the Rust server
 	$(RUST_DEMO) $(PORT)
+
+signals: ## Build the SocketCAN signals server and regenerate its A2L
+	cd $(RUST_DIR) && CARGO_PROFILE_RELEASE_DEBUG=true $(CARGO) build --release --example signals_can --features std
+	cd $(CLIENT_DIR) && $(CARGO) build --release -p xcp-a2l
+	$(CLIENT_DIR)/target/release/xcp-a2l --elf $(SIGNALS) --a2l $(SIGNALS_A2L) --out $(SIGNALS_A2L)
+
+vcan: ## Create and bring up the virtual CAN interface CAN_IF (needs sudo)
+	ip link show $(CAN_IF) >/dev/null 2>&1 || sudo ip link add dev $(CAN_IF) type vcan
+	sudo ip link set up $(CAN_IF)
+
+demo-signals: signals ## Run the sine/square/sawtooth + LED server on CAN_IF (default vcan0)
+	$(SIGNALS) $(CAN_IF)
 
 run: ## Run the desktop client (xcp-client)
 	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client
