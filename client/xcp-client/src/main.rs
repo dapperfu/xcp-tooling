@@ -121,7 +121,7 @@ fn main() -> eframe::Result {
     let (tx, rx) = std::sync::mpsc::channel();
     let worker_shared = Arc::clone(&shared);
     thread::spawn(move || worker(rx, worker_shared));
-    let app = XcpApp {
+    let mut app = XcpApp {
         dock: DockState::new(vec![
             Tab::Connect,
             Tab::Measure,
@@ -136,6 +136,9 @@ fn main() -> eframe::Result {
         selected: Vec::new(),
         cal_text: HashMap::new(),
     };
+    if let Some(path) = a2l_arg() {
+        load_module(&mut app, &path);
+    }
     eframe::run_native(
         "xcp-client",
         eframe::NativeOptions::default(),
@@ -190,30 +193,7 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
     if ui.button("Open A2L or MAP").clicked()
         && let Some(path) = rfd::FileDialog::new().pick_file()
     {
-        let path_s = path.display().to_string();
-        let loaded = if path_s.ends_with(".map") || path_s.ends_with(".sym") {
-            xcp_a2l::load_paths(
-                path_s.ends_with(".map").then_some(path.as_path()),
-                None,
-                path_s.ends_with(".sym").then_some(path.as_path()),
-                None,
-            )
-        } else {
-            xcp_a2l::load_paths(None, None, None, Some(path.as_path()))
-        };
-        match loaded {
-            Ok(module) => {
-                app.selected = vec![true; module.measurements.len()];
-                app.cal_text.clear();
-                let mut g = app.shared.lock().unwrap();
-                g.log(format!(
-                    "loaded {} measurements from {path_s}",
-                    module.measurements.len()
-                ));
-                g.module = Some(module);
-            }
-            Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
-        }
+        load_module(app, &path);
     }
     if ui.button("Connect").clicked() {
         let module = app
@@ -397,6 +377,48 @@ fn list_devices(kind: &str) -> Vec<String> {
     };
     out.sort();
     out
+}
+
+/// Load an A2L, MAP or SYM file into the shared module and log the result.
+fn load_module(app: &mut XcpApp, path: &std::path::Path) {
+    let path_s = path.display().to_string();
+    let loaded = if path_s.ends_with(".map") || path_s.ends_with(".sym") {
+        xcp_a2l::load_paths(
+            path_s.ends_with(".map").then_some(path),
+            None,
+            path_s.ends_with(".sym").then_some(path),
+            None,
+        )
+    } else {
+        xcp_a2l::load_paths(None, None, None, Some(path))
+    };
+    match loaded {
+        Ok(module) => {
+            app.selected = vec![true; module.measurements.len()];
+            app.cal_text.clear();
+            let mut g = app.shared.lock().unwrap();
+            g.log(format!(
+                "loaded {} measurements from {path_s}",
+                module.measurements.len()
+            ));
+            g.module = Some(module);
+        }
+        Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
+    }
+}
+
+/// Parse `--a2l=<path>` or `--a2l <path>` from the command line.
+fn a2l_arg() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if let Some(p) = a.strip_prefix("--a2l=") {
+            return Some(p.into());
+        }
+        if a == "--a2l" {
+            return args.next().map(Into::into);
+        }
+    }
+    None
 }
 
 fn open_transport(kind: &str, target: &str) -> Result<Box<dyn Transport>, String> {
