@@ -26,6 +26,18 @@ static demo_enable: u8 = 1;
 type CanServer = Server<Unrestricted, MonotonicClock, 8, 8, 8, 32, 256>;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().skip(1).any(|a| a == "-h" || a == "--help") {
+        println!(
+            "Usage: can_demo [ifname]
+
+Arguments:
+  ifname       SocketCAN interface (default: vcan0)
+
+Options:
+  -h, --help   show this help"
+        );
+        return Ok(());
+    }
     let ifname = std::env::args().nth(1).unwrap_or_else(|| "vcan0".into());
     // SAFETY: a demo; the master is trusted to use the addresses of the
     // annotated variables.
