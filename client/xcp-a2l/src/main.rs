@@ -43,8 +43,18 @@ fn main() -> ExitCode {
             "--a2l" => a2l = val.map(PathBuf::from),
             "--out" | "-o" => out = val,
             "-h" | "--help" => {
-                eprintln!(
-                    "xcp-a2l --elf app.elf [--map app.map] [--sym app.sym] [--a2l in.a2l] [--all] [--quiet] [--out app.a2l]"
+                println!(
+                    "Usage: xcp-a2l --elf app.elf [options]
+
+Options:
+  --elf <file>      ELF with DWARF debug info to read variables from
+  --map <file>      linker map file to cross-check addresses
+  --sym <file>      `nm -S` listing to cross-check addresses
+  --a2l <file>      existing A2L to parse or keep descriptions from
+  --all             list every variable with debug info, not only annotated ones
+  -q, --quiet       suppress progress output
+  -o, --out <file>  write the A2L here (default: stdout)
+  -h, --help        show this help"
                 );
                 return ExitCode::SUCCESS;
             }
