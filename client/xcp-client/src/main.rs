@@ -22,6 +22,7 @@ enum Command {
     Start {
         selected: Vec<usize>,
     },
+    Stop,
     Write {
         index: usize,
         text: String,
@@ -37,6 +38,7 @@ struct Shared {
     values: HashMap<usize, f64>,
     events: Vec<String>,
     daq_lines: Vec<String>,
+    daq_running: bool,
     t0: Option<Instant>,
 }
 
@@ -116,6 +118,7 @@ fn main() -> eframe::Result {
         values: HashMap::new(),
         events: Vec::new(),
         daq_lines: Vec::new(),
+        daq_running: false,
         t0: None,
     }));
     let (tx, rx) = std::sync::mpsc::channel();
@@ -225,7 +228,12 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
         app.selected = vec![true; module.measurements.len()];
     }
     ui.horizontal(|ui| {
-        if ui.button("Start DAQ").clicked() {
+        let running = app.shared.lock().unwrap().daq_running;
+        if running {
+            if ui.button("Stop DAQ").clicked() {
+                let _ = app.tx.send(Command::Stop);
+            }
+        } else if ui.button("Start DAQ").clicked() {
             let selected: Vec<usize> = app
                 .selected
                 .iter()
@@ -457,6 +465,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     }
                     master = None;
                     decoder = None;
+                    shared.lock().unwrap().daq_running = false;
                     shared.lock().unwrap().status = "disconnected".into();
                 }
                 Command::Connect {
@@ -465,6 +474,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     module: loaded,
                 } => {
                     module = Some((*loaded).clone());
+                    decoder = None;
                     match open_transport(&kind, &target) {
                         Ok(transport) => {
                             let mut m = XcpMaster::new(transport);
@@ -500,6 +510,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                                         })
                                         .collect();
                                     g.module = Some(*loaded);
+                                    g.daq_running = false;
                                     g.t0 = None;
                                     g.samples.clear();
                                 }
@@ -521,10 +532,22 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         Ok((built, lines)) => {
                             let mut g = shared.lock().unwrap();
                             g.daq_lines = lines;
+                            g.daq_running = true;
                             g.log(format!("DAQ started, {} list(s)", built.lists.len()));
                             decoder = Some(DaqDecoder::new(built));
                         }
                         Err(e) => shared.lock().unwrap().log(format!("DAQ: {e}")),
+                    }
+                }
+                Command::Stop => {
+                    let Some(m) = master.as_mut() else { continue };
+                    let result = DaqPlan::stop(m);
+                    decoder = None;
+                    let mut g = shared.lock().unwrap();
+                    g.daq_running = false;
+                    match result {
+                        Ok(()) => g.log("DAQ stopped".into()),
+                        Err(e) => g.log(format!("DAQ stop: {e}")),
                     }
                 }
                 Command::Write { index, text } => {
