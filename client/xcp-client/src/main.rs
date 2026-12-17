@@ -116,6 +116,16 @@ impl TabViewer for Viewer<'_> {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args().skip(1).any(|a| a == "-h" || a == "--help") {
+        println!(
+            "Usage: xcp-client [options]
+
+Options:
+  --a2l <file>   load this A2L at startup (also --a2l=<file>)
+  -h, --help     show this help"
+        );
+        return Ok(());
+    }
     let shared = Arc::new(Mutex::new(Shared {
         status: "disconnected".into(),
         log: Vec::new(),
