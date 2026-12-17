@@ -70,6 +70,20 @@ fn parse_id(s: Option<String>, default: u32) -> u32 {
 }
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().skip(1).any(|a| a == "-h" || a == "--help") {
+        println!(
+            "Usage: signals_can [ifname] [cmd_id] [res_id]
+
+Arguments:
+  ifname       SocketCAN interface (default: vcan0)
+  cmd_id       CAN id of master commands (default: 0x7E0, hex with 0x)
+  res_id       CAN id of server responses (default: 0x7E1, hex with 0x)
+
+Options:
+  -h, --help   show this help"
+        );
+        return Ok(());
+    }
     let mut args = std::env::args().skip(1);
     let ifname = args.next().unwrap_or_else(|| "vcan0".into());
     let cmd_id = parse_id(args.next(), 0x7E0);
