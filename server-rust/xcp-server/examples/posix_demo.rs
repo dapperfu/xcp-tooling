@@ -68,6 +68,18 @@ unsafe impl Memory for Image {
 type DemoServer = Server<Image, MonotonicClock, 248, 1400, 16, 64, 1024>;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().skip(1).any(|a| a == "-h" || a == "--help") {
+        println!(
+            "Usage: posix_demo [port]
+
+Arguments:
+  port         TCP/UDP port to listen on (default: 5555)
+
+Options:
+  -h, --help   show this help"
+        );
+        return Ok(());
+    }
     let port = std::env::args()
         .nth(1)
         .and_then(|p| p.parse().ok())
