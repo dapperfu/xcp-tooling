@@ -6,6 +6,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include "xcp.h"
@@ -33,6 +34,12 @@ static int64_t now_us(void)
 
 int main(int argc, char **argv)
 {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            printf("Usage: %s [ifname]\n\nArguments:\n  ifname       SocketCAN interface (default: vcan0)\n\nOptions:\n  -h, --help   show this help\n", argv[0]);
+            return 0;
+        }
+    }
     const char *ifname = argc > 1 ? argv[1] : "vcan0";
     int64_t next;
 
