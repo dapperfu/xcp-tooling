@@ -1,0 +1,21 @@
+# Headless smoke test against the built-in simulator: set a gain,
+# record two signals for 5 s, exit. Needs no hardware and no A2L.
+headless = true
+
+[connection]
+transport = "simulator"
+connect   = true
+
+[measure]
+signals = ["demo_counter", "demo_sine"]
+start   = true
+
+[[write]]
+name  = "demo_gain"
+value = 2.5
+
+[record]
+file = "sim_{datetime}.mf4"
+
+[stop]
+after_s = 5
