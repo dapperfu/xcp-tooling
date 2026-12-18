@@ -134,13 +134,13 @@ run-demo-rust: vcan demo-rust-server ## Bring up CAN_IF and run the Rust demo se
 	$(DEMO_R_BIN) $(CAN_IF)
 
 run-client-c: ## Run xcp-client on CAN_IF against the C demo server (server-c/client.toml)
-	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- --config '$(abspath server-c/client.toml)'
+	$(CARGO) run --release --manifest-path $(CLIENT_DIR)/Cargo.toml -p xcp-client -- --config '$(abspath server-c/client.toml)'
 
 run-client-rust: ## Run xcp-client on CAN_IF against the Rust demo server (server-rust/client.toml)
-	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- --config '$(abspath server-rust/client.toml)'
+	$(CARGO) run --release --manifest-path $(CLIENT_DIR)/Cargo.toml -p xcp-client -- --config '$(abspath server-rust/client.toml)'
 
 run: ## Run the desktop client (xcp-client); A2L=<file> loads it at startup
-	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- $(if $(A2L),--a2l '$(abspath $(A2L))')
+	$(CARGO) run --release --manifest-path $(CLIENT_DIR)/Cargo.toml -p xcp-client -- $(if $(A2L),--a2l '$(abspath $(A2L))')
 
 install: ## Install xcp-a2l and xcp-client into PREFIX/bin
 	$(CARGO) install --locked --root $(PREFIX) --path $(CLIENT_DIR)/xcp-a2l
