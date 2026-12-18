@@ -5,7 +5,7 @@ mod mdf;
 
 use eframe::egui;
 use egui_dock::{DockArea, DockState, TabViewer};
-use egui_plot::{Line, Plot, PlotPoints};
+use egui_plot::{Line, Plot, PlotPoint, PlotPoints, Polygon};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -84,6 +84,24 @@ struct XcpApp {
     record_dir: String,
     /// `[stop] after_s` deadline: stop DAQ and recording then.
     stop_at: Option<Instant>,
+    /// What a left-drag on the Measure plot does.
+    zoom: ZoomMode,
+    /// Plot coordinate where the current zoom drag began.
+    zoom_from: Option<PlotPoint>,
+    /// Fit the plot to the data on the next frame.
+    reset_plot: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ZoomMode {
+    /// Drag pans; the wheel zooms both axes.
+    Pan,
+    /// Drag a rectangle to zoom both axes.
+    Box,
+    /// Drag a span to zoom time only; the wheel zooms time only.
+    Horizontal,
+    /// Drag a span to zoom value only; the wheel zooms value only.
+    Vertical,
 }
 
 #[derive(Clone, PartialEq)]
@@ -195,6 +213,9 @@ Options:
             .map(|d| d.display().to_string())
             .unwrap_or_else(|_| ".".into()),
         stop_at: None,
+        zoom: ZoomMode::Box,
+        zoom_from: None,
+        reset_plot: false,
     };
     if let Some(kind) = cfg.kind() {
         app.kind = kind.into();
@@ -258,6 +279,7 @@ impl eframe::App for XcpApp {
             let _ = self.tx.send(Command::Stop);
             let _ = self.tx.send(Command::Record(None));
         }
+        toolbar(ui, self);
         status_bar(ui, self);
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
         DockArea::new(&mut dock).show_inside(ui, &mut Viewer { app: self });
@@ -335,24 +357,100 @@ fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if ui.button("Connect").clicked() {
-            let module = app
-                .shared
-                .lock()
-                .unwrap()
-                .module
-                .clone()
-                .unwrap_or_else(simulator_module);
-            app.selected = vec![true; module.measurements.len()];
-            let _ = app.tx.send(Command::Connect {
-                kind: app.kind.clone(),
-                target: app.target.clone(),
-                module: Box::new(module),
-            });
+            connect(app);
         }
         if ui.button("Disconnect").clicked() {
             let _ = app.tx.send(Command::Disconnect);
         }
     });
+}
+
+fn connect(app: &mut XcpApp) {
+    let module = app
+        .shared
+        .lock()
+        .unwrap()
+        .module
+        .clone()
+        .unwrap_or_else(simulator_module);
+    app.selected = vec![true; module.measurements.len()];
+    let _ = app.tx.send(Command::Connect {
+        kind: app.kind.clone(),
+        target: app.target.clone(),
+        module: Box::new(module),
+    });
+}
+
+fn start_selected(app: &XcpApp) {
+    let selected: Vec<usize> = app
+        .selected
+        .iter()
+        .enumerate()
+        .filter(|(_, on)| **on)
+        .map(|(i, _)| i)
+        .collect();
+    let _ = app.tx.send(Command::Start { selected });
+}
+
+/// Top bar: connection and DAQ controls, then the Measure plot's zoom mode.
+fn toolbar(ui: &mut egui::Ui, app: &mut XcpApp) {
+    egui::Panel::top("toolbar")
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 4)))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (connected, running) = {
+                    let g = app.shared.lock().unwrap();
+                    (g.status.starts_with("connected"), g.daq_running)
+                };
+                if connected {
+                    if ui.button("⏏ Disconnect").clicked() {
+                        let _ = app.tx.send(Command::Disconnect);
+                    }
+                } else if ui.button("🔗 Connect").clicked() {
+                    connect(app);
+                }
+                ui.add_enabled_ui(connected, |ui| {
+                    if running {
+                        if ui.button("⏹ Stop DAQ").clicked() {
+                            let _ = app.tx.send(Command::Stop);
+                        }
+                    } else if ui.button("▶ Start DAQ").clicked() {
+                        start_selected(app);
+                    }
+                });
+                ui.separator();
+                ui.label("Zoom:");
+                for (mode, text, tip) in [
+                    (
+                        ZoomMode::Box,
+                        "⬚ Box",
+                        "Drag a rectangle to zoom time and value",
+                    ),
+                    (
+                        ZoomMode::Horizontal,
+                        "↔ Time",
+                        "Drag to zoom the time axis only",
+                    ),
+                    (
+                        ZoomMode::Vertical,
+                        "↕ Value",
+                        "Drag to zoom the value axis only",
+                    ),
+                    (ZoomMode::Pan, "✋ Pan", "Drag to pan"),
+                ] {
+                    ui.selectable_value(&mut app.zoom, mode, text)
+                        .on_hover_text(tip);
+                }
+                if ui
+                    .button("⟲ Fit")
+                    .on_hover_text("Fit to the data and follow new samples")
+                    .clicked()
+                {
+                    app.reset_plot = true;
+                    app.auto_scroll = true;
+                }
+            });
+        });
 }
 
 fn status_bar(ui: &mut egui::Ui, app: &XcpApp) {
@@ -414,14 +512,7 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
                 let _ = app.tx.send(Command::Stop);
             }
         } else if ui.button("Start DAQ").clicked() {
-            let selected: Vec<usize> = app
-                .selected
-                .iter()
-                .enumerate()
-                .filter(|(_, on)| **on)
-                .map(|(i, _)| i)
-                .collect();
-            let _ = app.tx.send(Command::Start { selected });
+            start_selected(app);
         }
         ui.separator();
         ui.checkbox(&mut app.auto_scroll, "Auto scroll");
@@ -492,7 +583,22 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
         });
     let auto_scroll = app.auto_scroll;
     let window_s = app.window_s;
-    let shown = Plot::new("meas").height(280.0).show(ui, |plot| {
+    let zoom = app.zoom;
+    let mut plot_cfg = Plot::new("meas")
+        .height(280.0)
+        .allow_boxed_zoom(false)
+        .allow_drag(zoom == ZoomMode::Pan)
+        .allow_zoom(match zoom {
+            ZoomMode::Horizontal => [true, false],
+            ZoomMode::Vertical => [false, true],
+            _ => [true, true],
+        });
+    if std::mem::take(&mut app.reset_plot) {
+        plot_cfg = plot_cfg.reset();
+    }
+    let mut zoom_from = app.zoom_from;
+    let mut zoomed = false;
+    let shown = plot_cfg.show(ui, |plot| {
         for (i, m) in module.measurements.iter().enumerate() {
             if !app.selected[i] {
                 continue;
@@ -506,12 +612,86 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
             plot.set_plot_bounds_x((t - window_s).max(0.0)..=t.max(window_s));
             plot.set_auto_bounds([false, true]);
         }
+        if zoom != ZoomMode::Pan {
+            zoomed = drag_zoom(plot, zoom, &mut zoom_from);
+        }
     });
+    app.zoom_from = zoom_from;
+    if zoomed {
+        app.auto_scroll = false;
+    }
     // Panning or zooming the time axis by hand stops following the clock.
     let r = &shown.response;
     if r.dragged() || (r.hovered() && ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO)) {
         app.auto_scroll = false;
     }
+}
+
+/// Left-drag zoom on the plot: draw the selection while dragging and apply
+/// it on release. Returns true when the view was zoomed.
+fn drag_zoom(plot: &mut egui_plot::PlotUi, mode: ZoomMode, from: &mut Option<PlotPoint>) -> bool {
+    let (started, dragging, stopped) = {
+        let r = plot.response();
+        (
+            r.drag_started_by(egui::PointerButton::Primary),
+            r.dragged_by(egui::PointerButton::Primary),
+            r.drag_stopped_by(egui::PointerButton::Primary),
+        )
+    };
+    if started {
+        // egui reports the drag only after the pointer has moved; anchor the
+        // selection where the button went down, not where the drag was noticed.
+        let origin = plot.ctx().input(|i| i.pointer.press_origin());
+        *from = origin
+            .map(|p| plot.transform().value_from_position(p))
+            .or_else(|| plot.pointer_coordinate());
+    }
+    let (Some(a), Some(b)) = (*from, plot.pointer_coordinate()) else {
+        if stopped {
+            *from = None;
+        }
+        return false;
+    };
+    let view = plot.plot_bounds();
+    let (x0, x1) = match mode {
+        ZoomMode::Vertical => (view.min()[0], view.max()[0]),
+        _ => (a.x.min(b.x), a.x.max(b.x)),
+    };
+    let (y0, y1) = match mode {
+        ZoomMode::Horizontal => (view.min()[1], view.max()[1]),
+        _ => (a.y.min(b.y), a.y.max(b.y)),
+    };
+    if dragging {
+        // Hold the view still: auto-fit would chase the selection polygon.
+        plot.set_auto_bounds([false, false]);
+        plot.polygon(
+            Polygon::new(
+                "zoom",
+                PlotPoints::from(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]),
+            )
+            .fill_color(egui::Color32::from_rgba_unmultiplied(120, 160, 255, 40))
+            .allow_hover(false),
+        );
+    }
+    if !stopped {
+        return false;
+    }
+    *from = None;
+    // Ignore clicks and slivers: need a few pixels of drag on the zoomed axis.
+    let px = plot.transform().dpos_dvalue();
+    let wide = ((x1 - x0) * px[0]).abs() > 4.0;
+    let tall = ((y1 - y0) * px[1]).abs() > 4.0;
+    let ok = match mode {
+        ZoomMode::Horizontal => wide,
+        ZoomMode::Vertical => tall,
+        _ => wide && tall,
+    };
+    if ok {
+        plot.set_plot_bounds_x(x0..=x1);
+        plot.set_plot_bounds_y(y0..=y1);
+        plot.set_auto_bounds([false, false]);
+    }
+    ok
 }
 
 fn cal_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
