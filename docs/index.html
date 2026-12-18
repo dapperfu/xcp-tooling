@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xcp-tooling: measure and calibrate embedded software over XCP</title>
+<style>
+  :root {
+    --bg: #fffdf7;
+    --ink: #1f2a37;
+    --muted: #5b6676;
+    --sun: #ffb020;
+    --coral: #ff6b6b;
+    --mint: #2ec4b6;
+    --sky: #3a86ff;
+    --card: #ffffff;
+    --line: #f0e6d2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  header {
+    padding: 64px 24px 48px;
+    text-align: center;
+    background: linear-gradient(135deg, #fff3c4 0%, #ffe0e0 50%, #d8f6f2 100%);
+  }
+  header h1 { margin: 0 0 8px; font-size: 2.6rem; letter-spacing: -0.02em; }
+  header p { margin: 0 auto; max-width: 680px; color: var(--muted); font-size: 1.15rem; }
+  nav {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; gap: 6px; justify-content: center; flex-wrap: wrap;
+    padding: 10px; background: rgba(255, 253, 247, 0.92);
+    border-bottom: 1px solid var(--line); backdrop-filter: blur(6px);
+  }
+  nav a {
+    padding: 6px 14px; border-radius: 999px; text-decoration: none;
+    color: var(--ink); font-weight: 600; font-size: 0.95rem;
+  }
+  nav a:hover { background: #fff0c9; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px; }
+  section { margin: 48px 0; }
+  h2 { font-size: 1.8rem; margin: 0 0 12px; }
+  h2::before {
+    content: ""; display: inline-block; width: 14px; height: 14px;
+    margin-right: 10px; border-radius: 4px; background: var(--sun);
+  }
+  #what h2::before { background: var(--coral); }
+  #project h2::before { background: var(--mint); }
+  #tools h2::before { background: var(--sky); }
+  #screens h2::before { background: var(--sun); }
+  h3 { margin: 0 0 6px; font-size: 1.15rem; }
+  a { color: var(--sky); }
+  code {
+    font: 0.9em ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    background: #fff4d6; padding: 1px 5px; border-radius: 5px;
+  }
+  pre {
+    background: #1f2a37; color: #fdf6e3; padding: 16px 18px;
+    border-radius: 12px; overflow-x: auto; font-size: 0.9rem;
+  }
+  pre code { background: none; padding: 0; color: inherit; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+    padding: 18px 20px; box-shadow: 0 2px 0 var(--line);
+  }
+  .card .tag {
+    display: inline-block; font-size: 0.75rem; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.05em; padding: 2px 10px; border-radius: 999px; margin-bottom: 8px;
+  }
+  .t-pc { background: #dbe8ff; color: #1d4ed8; }
+  .t-ecu { background: #d6f5f1; color: #0f766e; }
+  .t-demo { background: #ffe8c7; color: #b45309; }
+  .t-doc { background: #ffe0e0; color: #b91c1c; }
+  .card p { margin: 0; color: var(--muted); }
+  .facts { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 20px 0; }
+  .fact { border-radius: 14px; padding: 14px 16px; background: #fff; border: 1px solid var(--line); }
+  .fact b { display: block; font-size: 0.8rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
+  .flow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; margin: 24px 0; }
+  .flow div { background: #fff; border: 2px solid var(--line); border-radius: 12px; padding: 10px 16px; font-weight: 600; text-align: center; }
+  .flow span { font-size: 1.4rem; color: var(--coral); }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #fff7e0; }
+  figure { margin: 24px 0; }
+  figure img { width: 100%; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(31, 42, 55, 0.12); }
+  figcaption { margin-top: 8px; color: var(--muted); font-size: 0.95rem; }
+  footer { text-align: center; padding: 32px; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>xcp-tooling</h1>
+  <p>See and tune the variables inside a running microcontroller, from your PC, with two lines of code and no commercial tool.</p>
+</header>
+
+<nav>
+  <a href="#what">What is XCP?</a>
+  <a href="#project">This project</a>
+  <a href="#tools">The tools</a>
+  <a href="#screens">Screenshots</a>
+  <a href="#start">Try it</a>
+</nav>
+
+<main>
+
+<section id="what">
+  <h2>What is XCP?</h2>
+  <p>
+    <strong>XCP</strong> is the <em>Universal Measurement and Calibration Protocol</em>. It lets a PC
+    tool, the <strong>master</strong> (or client), read and write memory inside an embedded controller,
+    the <strong>slave</strong> (or server), while that controller keeps running its software. The "X" means
+    the protocol does not depend on one bus: the same commands travel over CAN, Ethernet (TCP or UDP),
+    FlexRay, serial, USB and others.
+  </p>
+
+  <div class="facts">
+    <div class="fact"><b>Standardized by</b>ASAM, the Association for Standardization of Automation and Measuring Systems, as ASAM MCD-1 XCP</div>
+    <div class="fact"><b>Lineage</b>Successor to CCP, the CAN Calibration Protocol from the ASAP working group of German carmakers and suppliers</div>
+    <div class="fact"><b>First released</b>2003 (version 1.0); later versions add features such as time correlation</div>
+    <div class="fact"><b>Companion file</b>A2L (ASAM MCD-2 MC): the map of names, addresses, types and units</div>
+  </div>
+
+  <h3>What it is used for</h3>
+  <div class="grid">
+    <div class="card"><h3>📈 Measurement</h3><p>Watch variables live. With DAQ (data acquisition) the controller sends chosen values on its own at each event, such as every 10 ms, with timestamps.</p></div>
+    <div class="card"><h3>🎛️ Calibration</h3><p>Change parameters such as gains, thresholds and tables while the software runs, without rebuilding or reflashing it.</p></div>
+    <div class="card"><h3>🚗 Where you meet it</h3><p>Engine, battery, motor and chassis controllers in cars, and more and more in any embedded product that needs tuning on the bench or in the field.</p></div>
+  </div>
+
+  <div class="flow">
+    <div>Firmware<br><small>variables in RAM</small></div><span>→</span>
+    <div>XCP server<br><small>in the firmware</small></div><span>⇄</span>
+    <div>CAN / TCP / UDP / serial</div><span>⇄</span>
+    <div>XCP client<br><small>on the PC + A2L</small></div><span>→</span>
+    <div>Plots, edits, recordings</div>
+  </div>
+</section>
+
+<section id="project">
+  <h2>This project</h2>
+  <p>
+    xcp-tooling is a small, open (MIT) XCP stack: a server to build into firmware, in portable C or
+    in Rust, and Rust tools for the PC that talk to it. Annotate a variable, build, and plot or change
+    it from the PC:
+  </p>
+<pre><code>#include &lt;xcp.h&gt;
+
+static uint32_t XCP_MEAS(counter, "10ms");   /* a value to watch */
+static float    XCP_CAL(gain);               /* a value to tune  */
+
+void setup() { XCP_BEGIN(Serial); }          /* or TCP, or a CAN driver */
+void loop()  { XCP_POLL(); XCP_EVENT("10ms"); }</code></pre>
+  <p>
+    The build tool <code>xcp-a2l</code> then reads the ELF file and writes the A2L, so the names,
+    addresses and types are never typed by hand. Supported: memory read and write, one calibration
+    page, dynamic DAQ lists with timestamps. Not included: STIM, flash programming, seed and key.
+  </p>
+</section>
+
+<section id="tools">
+  <h2>The tools</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag t-ecu">In the firmware</span>
+      <h3>server-reference/c</h3>
+      <p>The XCP server in portable C99: no heap, no OS. Ports for Arduino (serial, UDP), ESP32 (TCP), FreeRTOS, bare metal, POSIX and Linux SocketCAN. Packaged as an Arduino and PlatformIO library, with host tests.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-ecu">In the firmware</span>
+      <h3>server-reference/rust</h3>
+      <p>The same server in <code>no_std</code> Rust with no heap: crates <code>xcp-server</code>, <code>xcp-wire</code> and <code>xcp-server-macros</code>, with <code>#[measurement]</code> and <code>#[calibration]</code> attributes. Tested against the C core.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-doc">Contract</span>
+      <h3>CONTRACT.md</h3>
+      <p>The wire contract both sides agree on: framing per transport, commands and answers, DAQ packet layout and the annotation macros.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-pc">On the PC</span>
+      <h3>xcp-client</h3>
+      <p>The desktop app (egui): connect over TCP, UDP, serial or SocketCAN, plot measurements, edit calibrations, set up DAQ, record to MDF 4, and read the command log. Can also run headless from a session file.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-pc">On the PC</span>
+      <h3>xcp-a2l</h3>
+      <p>Writes the A2L of a firmware build from its ELF (DWARF types and the <code>xcp_symbols</code> section), linker map and <code>nm</code> listing. Runs after each link in PlatformIO.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-pc">On the PC</span>
+      <h3>xcp-proto</h3>
+      <p>The Rust XCP master library under the client: transports, commands, DAQ decoding and a mock server for tests.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-demo">Demo</span>
+      <h3>server-c</h3>
+      <p>A demo ECU on the C core, serving XCP on CAN (<code>vcan0</code>, ids 0x7E0/0x7E1) and on TCP/UDP port 5555 at once.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-demo">Demo</span>
+      <h3>server-rust</h3>
+      <p>The same demo ECU on the Rust core, with the same signals and calibrations, so the two can be swapped under the same client.</p>
+    </div>
+    <div class="card">
+      <span class="tag t-doc">Packaging</span>
+      <h3>make deb</h3>
+      <p>Packs <code>xcp-a2l</code> and <code>xcp-client</code> into a <code>.deb</code> under <code>/opt/e200-tooling</code>, with both on <code>PATH</code>.</p>
+    </div>
+  </div>
+
+  <h3 style="margin-top:28px">What the demo servers offer</h3>
+  <table>
+    <tr><th>Kind</th><th>Name</th><th>What it does</th></tr>
+    <tr><td>Measurement</td><td><code>sig_sine</code>, <code>sig_square</code>, <code>sig_sawtooth</code></td><td>Three waveforms, amplitude 1 at 1 Hz by default</td></tr>
+    <tr><td>Measurement</td><td><code>counter_u8_value</code>, <code>counter_u16_value</code></td><td>Wrapping counters: +1 every 0.5 s and every 0.05 s</td></tr>
+    <tr><td>Calibration</td><td><code>&lt;wave&gt;_amplitude</code>, <code>&lt;wave&gt;_frequency</code>, <code>&lt;wave&gt;_phase</code></td><td>Shape each wave live: amplitude, frequency in Hz, phase lag in degrees</td></tr>
+    <tr><td>Calibration</td><td><code>counter_u8</code>, <code>counter_u16</code></td><td>Write any value to the counters</td></tr>
+  </table>
+</section>
+
+<section id="screens">
+  <h2>xcp-client in action</h2>
+  <p>
+    Both captures show the <strong>Measure</strong> tab over SocketCAN on <code>vcan0</code>, with DAQ
+    running and the plot following the newest 5 seconds of the three waves (the counters are unticked
+    so the ±1 waves fill the plot).
+  </p>
+  <figure>
+    <img src="img/xcp-client-server-c.png" alt="xcp-client Measure tab plotting sine, square and sawtooth from the C demo server">
+    <figcaption>Connected to <strong>server-c</strong>, the demo on the C reference core (<code>make run-demo-c</code>, then <code>make run-client-c</code>).</figcaption>
+  </figure>
+  <figure>
+    <img src="img/xcp-client-server-rust.png" alt="xcp-client Measure tab plotting sine, square and sawtooth from the Rust demo server">
+    <figcaption>Connected to <strong>server-rust</strong>, the same demo on the Rust reference core (<code>make run-demo-rust</code>, then <code>make run-client-rust</code>).</figcaption>
+  </figure>
+</section>
+
+<section id="start">
+  <h2>Try it</h2>
+<pre><code>make setup          # submodules, rustfmt, clippy
+make build          # both servers and the PC tools
+make run-demo-c     # bring up vcan0 and start the C demo server
+make run-client-c   # in a second terminal: connect and plot</code></pre>
+  <p>No CAN? <code>make demo</code> serves the demo ECU over TCP and UDP port 5555, and <code>make run</code> opens the client. <code>make</code> alone lists every target.</p>
+</section>
+
+</main>
+
+<footer>xcp-tooling · MIT licensed</footer>
+
+</body>
+</html>
