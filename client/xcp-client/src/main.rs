@@ -50,6 +50,8 @@ struct Shared {
     max_samples: usize,
     /// File currently being recorded, if any.
     recording: Option<String>,
+    /// Description file loaded from the Connect tab, --a2l or --config.
+    a2l_path: Option<std::path::PathBuf>,
 }
 
 impl Shared {
@@ -163,6 +165,7 @@ Options:
         t0: None,
         max_samples: 500,
         recording: None,
+        a2l_path: None,
     }));
     let (tx, rx) = std::sync::mpsc::channel();
     let worker_shared = Arc::clone(&shared);
@@ -353,7 +356,31 @@ fn status_bar(ui: &mut egui::Ui, app: &XcpApp) {
                 .inner_margin(egui::Margin::symmetric(8, 4)),
         )
         .show(ui, |ui| {
-            ui.colored_label(egui::Color32::WHITE, &status);
+            ui.horizontal(|ui| {
+                let icon = if connected { "🔗" } else { "⛔" };
+                ui.colored_label(egui::Color32::WHITE, icon)
+                    .on_hover_text(if connected {
+                        "connected"
+                    } else {
+                        "disconnected"
+                    });
+                ui.colored_label(egui::Color32::WHITE, &status);
+                ui.separator();
+                let a2l = app.shared.lock().unwrap().a2l_path.clone();
+                let name = a2l.as_ref().map_or_else(
+                    || "built-in demo".to_string(),
+                    |p| {
+                        p.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                );
+                let label = ui.colored_label(egui::Color32::WHITE, format!("A2L: {name}"));
+                if let Some(p) = a2l {
+                    label.on_hover_text(p.display().to_string());
+                }
+            });
         });
 }
 
@@ -605,6 +632,7 @@ fn load_module(app: &mut XcpApp, path: &std::path::Path) {
                 module.measurements.len()
             ));
             g.module = Some(module);
+            g.a2l_path = Some(path.to_path_buf());
         }
         Err(e) => app.shared.lock().unwrap().log(format!("A2L: {e}")),
     }
