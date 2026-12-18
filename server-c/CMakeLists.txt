@@ -11,8 +11,8 @@ set(XCP_REF ${CMAKE_SOURCE_DIR}/../server-reference/c/src)
 
 # Non-PIE so addresses fit XCP's 32 bits and match the ELF; -g keeps DWARF
 # for xcp-a2l.
-add_executable(xcp_demo_c demo.c
-  ${XCP_REF}/xcp_core.c ${XCP_REF}/xcp_symbols.c ${XCP_REF}/xcp_socketcan.c)
+add_executable(xcp_demo_c demo.c transport.c
+  ${XCP_REF}/xcp_core.c ${XCP_REF}/xcp_symbols.c)
 target_include_directories(xcp_demo_c PRIVATE ${XCP_REF})
 target_compile_definitions(xcp_demo_c PRIVATE XCP_MAX_CTO=8 XCP_MAX_DTO=8)
 target_compile_options(xcp_demo_c PRIVATE -g -fno-pie -fdata-sections -Wall -Wextra)

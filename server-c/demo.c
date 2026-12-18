@@ -10,7 +10,9 @@
  * counter_u8 increments every 0.5 s, counter_u16 every 0.05 s; both wrap,
  * and a master may write any start value.
  *
- * The master uses CAN id 0x7E0 for commands and 0x7E1 for responses.
+ * Transports, both at once (transport.c): SocketCAN (CAN id 0x7E0 for
+ * commands, 0x7E1 for responses) and XCP on Ethernet, TCP and UDP on
+ * 0.0.0.0:5555. One master at a time: a CONNECT takes the session over.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
@@ -20,6 +22,7 @@
 #include <time.h>
 #include "xcp.h"
 #include "waves.h"
+#include "transport.h"
 
 #define U8_TICKS 50u  /* 0.5 s */
 #define U16_TICKS 5u  /* 0.05 s */
@@ -99,18 +102,25 @@ int main(int argc, char **argv)
     counter_u8 = 0;
     counter_u16 = 0;
 
-    if (xcp_socketcan_init(ifname, cmd_id, res_id) != 0) {
-        perror("xcp_socketcan_init");
+    switch (demo_transport_init(ifname, cmd_id, res_id, DEMO_XCP_PORT)) {
+    case 0:
+        break;
+    case -1:
+        perror(ifname);
+        return 1;
+    default:
+        perror("XCP on Ethernet");
         return 1;
     }
     xcp_set_events(events, 1);
-    printf("xcp_demo_c on %s  cmd 0x%X  res 0x%X\n", ifname, cmd_id, res_id);
+    printf("xcp_demo_c on %s  cmd 0x%X  res 0x%X  and 0.0.0.0:%u TCP/UDP\n",
+           ifname, cmd_id, res_id, DEMO_XCP_PORT);
     fflush(stdout);
     next = now_us() + 10000;
     for (;;) {
         int64_t wait = next - now_us();
         if (wait > 0) {
-            xcp_socketcan_poll((int)((wait + 999) / 1000));
+            demo_transport_poll((int)((wait + 999) / 1000));
             continue;
         }
         next += 10000;
@@ -130,6 +140,6 @@ int main(int argc, char **argv)
             counter_u8 = (uint8_t)(counter_u8 + 1u);
         if (tick % U16_TICKS == 0)
             counter_u16 = (uint16_t)(counter_u16 + 1u);
-        xcp_socketcan_poll(0);
+        demo_transport_poll(0);
     }
 }
