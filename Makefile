@@ -126,9 +126,11 @@ demo-rust-server: a2l-tool ## Build the Rust demo server (server-rust/) and writ
 	$(A2L_TOOL) --elf $(DEMO_R_BIN) --out $(DEMO_R_A2L)
 
 run-demo-c: vcan demo-c ## Bring up CAN_IF and run the C demo server (waves + counters)
+	@echo 'Client: make run A2L=$(DEMO_C_A2L)'
 	$(DEMO_C_BIN) $(CAN_IF)
 
 run-demo-rust: vcan demo-rust-server ## Bring up CAN_IF and run the Rust demo server (waves + counters)
+	@echo 'Client: make run A2L=$(DEMO_R_A2L)'
 	$(DEMO_R_BIN) $(CAN_IF)
 
 run: ## Run the desktop client (xcp-client); A2L=<file> loads it at startup

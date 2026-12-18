@@ -201,6 +201,12 @@ Options:
         app.record_file = r.file.clone();
     }
     if let Some(path) = arg_value("--a2l").or(cfg.connection.a2l.clone()) {
+        // A missing or broken file must not leave the simulator's module in
+        // place: its addresses would be read from the real server.
+        if !path.is_file() {
+            eprintln!("xcp-client: --a2l {}: no such file", path.display());
+            std::process::exit(2);
+        }
         load_module(&mut app, &path);
     }
     if headless {
