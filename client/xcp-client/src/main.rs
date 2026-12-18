@@ -1,5 +1,7 @@
 //! egui XCP master: connect, plot measurements, edit calibrations, watch DAQ.
 
+mod mdf;
+
 use eframe::egui;
 use egui_dock::{DockArea, DockState, TabViewer};
 use egui_plot::{Line, Plot, PlotPoints};
@@ -28,6 +30,8 @@ enum Command {
         text: String,
     },
     Disconnect,
+    /// Set (Some) or clear (None) the recording filename pattern.
+    Record(Option<String>),
 }
 
 struct Shared {
@@ -42,6 +46,8 @@ struct Shared {
     t0: Option<Instant>,
     /// Samples kept per measurement; older ones are dropped.
     max_samples: usize,
+    /// File currently being recorded, if any.
+    recording: Option<String>,
 }
 
 impl Shared {
@@ -65,6 +71,10 @@ struct XcpApp {
     auto_scroll: bool,
     /// Seconds of history shown while auto scrolling.
     window_s: f64,
+    /// Record DAQ samples to an MDF4 file.
+    record: bool,
+    /// Recording filename; {date}, {time}, {datetime} are substituted.
+    record_file: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -137,6 +147,7 @@ Options:
         daq_running: false,
         t0: None,
         max_samples: 500,
+        recording: None,
     }));
     let (tx, rx) = std::sync::mpsc::channel();
     let worker_shared = Arc::clone(&shared);
@@ -157,6 +168,8 @@ Options:
         cal_text: HashMap::new(),
         auto_scroll: true,
         window_s: 5.0,
+        record: false,
+        record_file: "{date}_{time}_Demo.mf4".into(),
     };
     if let Some(path) = a2l_arg() {
         load_module(&mut app, &path);
@@ -277,7 +290,11 @@ fn status_bar(ui: &mut egui::Ui, app: &XcpApp) {
         egui::Color32::from_rgb(0x8A, 0x2B, 0x1A) // burnt red
     };
     egui::Panel::bottom("status_bar")
-        .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 4)))
+        .frame(
+            egui::Frame::new()
+                .fill(fill)
+                .inner_margin(egui::Margin::symmetric(8, 4)),
+        )
         .show(ui, |ui| {
             ui.colored_label(egui::Color32::WHITE, &status);
         });
@@ -326,6 +343,26 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
                 .speed(10),
         )
         .on_hover_text("Samples kept per measurement");
+        drop(g);
+        ui.separator();
+        let recording = app.shared.lock().unwrap().recording.clone();
+        if ui
+            .checkbox(&mut app.record, "Record")
+            .on_hover_text("Log DAQ samples to an MDF 4 file")
+            .changed()
+        {
+            let _ = app
+                .tx
+                .send(Command::Record(app.record.then(|| app.record_file.clone())));
+        }
+        ui.add_enabled(
+            !app.record,
+            egui::TextEdit::singleline(&mut app.record_file).desired_width(220.0),
+        )
+        .on_hover_text("{date} {time} {datetime} are substituted when recording starts");
+        if let Some(f) = recording {
+            ui.colored_label(egui::Color32::RED, format!("● {f}"));
+        }
     });
     egui::ScrollArea::vertical()
         .max_height(160.0)
@@ -557,6 +594,9 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     let mut master: Option<XcpMaster> = None;
     let mut decoder: Option<DaqDecoder> = None;
     let mut module: Option<Module> = None;
+    let mut record: Option<String> = None;
+    let mut rec = Recorder::default();
+    let mut running: Vec<usize> = Vec::new();
     loop {
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
@@ -566,6 +606,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     }
                     master = None;
                     decoder = None;
+                    rec.stop(&shared);
                     shared.lock().unwrap().daq_running = false;
                     shared.lock().unwrap().status = "disconnected".into();
                 }
@@ -636,6 +677,11 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                             g.daq_running = true;
                             g.log(format!("DAQ started, {} list(s)", built.lists.len()));
                             decoder = Some(DaqDecoder::new(built));
+                            drop(g);
+                            running = selected.clone();
+                            if let Some(p) = record.as_deref() {
+                                rec.start(p, module, &selected, &shared);
+                            }
                         }
                         Err(e) => shared.lock().unwrap().log(format!("DAQ: {e}")),
                     }
@@ -644,11 +690,22 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     let Some(m) = master.as_mut() else { continue };
                     let result = DaqPlan::stop(m);
                     decoder = None;
+                    rec.stop(&shared);
                     let mut g = shared.lock().unwrap();
                     g.daq_running = false;
                     match result {
                         Ok(()) => g.log("DAQ stopped".into()),
                         Err(e) => g.log(format!("DAQ stop: {e}")),
+                    }
+                }
+                Command::Record(pattern) => {
+                    record = pattern;
+                    match (&record, decoder.is_some(), module.as_ref()) {
+                        (None, _, _) => rec.stop(&shared),
+                        (Some(p), true, Some(m)) if rec.writer.is_none() => {
+                            rec.start(p, m, &running, &shared);
+                        }
+                        _ => {}
                     }
                 }
                 Command::Write { index, text } => {
@@ -696,6 +753,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         let le = module.as_ref().map(|m| m.little_endian).unwrap_or(true);
                         let v = decode_value(&s.data, &dtype, le);
                         g.values.insert(s.id, v);
+                        rec.write(s.id, t, v, &mut g);
                         let max = g.max_samples;
                         let series = g.samples.entry(s.id).or_default();
                         series.push([t, v]);
@@ -707,6 +765,72 @@ fn worker(rx: std::sync::mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
         } else {
             thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// The open MDF recording and the measurement id -> channel group map.
+#[derive(Default)]
+struct Recorder {
+    writer: Option<mdf::MdfWriter>,
+    index: HashMap<usize, usize>,
+    /// Plot time of the first recorded sample; MDF time is relative to it.
+    t_start: Option<f64>,
+}
+
+impl Recorder {
+    fn start(
+        &mut self,
+        pattern: &str,
+        module: &Module,
+        selected: &[usize],
+        shared: &Mutex<Shared>,
+    ) {
+        self.stop(shared);
+        let now = chrono::Local::now();
+        let file = mdf::expand_filename(pattern, &now);
+        let signals: Vec<mdf::MdfSignal> = selected
+            .iter()
+            .filter_map(|i| module.measurements.get(*i))
+            .map(|m| mdf::MdfSignal {
+                name: m.name.clone(),
+                unit: m.unit.clone(),
+            })
+            .collect();
+        let start_ns = now.timestamp_nanos_opt().unwrap_or(0).max(0) as u64;
+        let tz_min = (now.offset().local_minus_utc() / 60) as i16;
+        let mut g = shared.lock().unwrap();
+        match mdf::MdfWriter::create(std::path::Path::new(&file), &signals, start_ns, tz_min) {
+            Ok(w) => {
+                self.writer = Some(w);
+                self.index = selected.iter().enumerate().map(|(k, i)| (*i, k)).collect();
+                self.t_start = None;
+                g.log(format!("recording to {file}"));
+                g.recording = Some(file);
+            }
+            Err(e) => g.log(format!("record {file}: {e}")),
+        }
+    }
+
+    fn write(&mut self, id: usize, t: f64, v: f64, g: &mut Shared) {
+        let (Some(w), Some(k)) = (self.writer.as_mut(), self.index.get(&id)) else {
+            return;
+        };
+        let t0 = *self.t_start.get_or_insert(t);
+        if let Err(e) = w.write(*k, t - t0, v) {
+            g.log(format!("record: {e}"));
+            self.writer = None;
+            g.recording = None;
+        }
+    }
+
+    fn stop(&mut self, shared: &Mutex<Shared>) {
+        let Some(w) = self.writer.take() else { return };
+        let mut g = shared.lock().unwrap();
+        let file = g.recording.take().unwrap_or_default();
+        match w.finish() {
+            Ok(n) => g.log(format!("recorded {n} samples to {file}")),
+            Err(e) => g.log(format!("record {file}: {e}")),
         }
     }
 }
