@@ -13,14 +13,18 @@
 //! 0.05 s; both wrap. They are calibrations, so a master can write any start
 //! value; the `_value` measurements mirror them for DAQ.
 //!
-//! The master uses CAN id 0x7E0 for commands and 0x7E1 for responses.
+//! Transports, both at once: SocketCAN (CAN id 0x7E0 for commands, 0x7E1 for
+//! responses) and XCP on Ethernet, TCP and UDP on 0.0.0.0:5555. One master
+//! at a time: a CONNECT on either transport takes the session over.
 
 use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 
-use xcp_server::net::MonotonicClock;
+use xcp_server::net::{Ethernet, MonotonicClock};
 use xcp_server::socketcan::SocketCan;
-use xcp_server::{Config, Event, Server, Unit, Unrestricted, calibration, measurement};
+use xcp_server::{
+    Config, Event, Server, Transmit, Unit, Unrestricted, Xcp, calibration, measurement,
+};
 
 static EV_10MS: Event = Event::new(c"10ms", 10, Unit::Ms1);
 static EVENTS: [&Event; 1] = [&EV_10MS];
@@ -84,6 +88,54 @@ static counter_u16: u16 = 0;
 
 /// Classic CAN packets, and the C server's default DAQ pool.
 type CanServer = Server<Unrestricted, MonotonicClock, 8, 8, 8, 32, 256>;
+
+/// Default XCP on Ethernet port.
+const XCP_PORT: u16 = 5555;
+
+/// The transport that holds the XCP session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    None,
+    Can,
+    Eth,
+}
+
+/// The server as seen by one transport: a CONNECT takes the session, and
+/// only the session's transport may command it or drop it.
+struct Via<'a> {
+    server: &'a mut CanServer,
+    owner: &'a mut Link,
+    me: Link,
+}
+
+impl Xcp for Via<'_> {
+    fn command(&mut self, packet: &[u8], tx: &mut dyn Transmit) {
+        if packet.first() == Some(&0xFF) {
+            if *self.owner != self.me {
+                self.server.disconnect();
+            }
+            *self.owner = self.me;
+        }
+        if *self.owner == self.me {
+            self.server.command(packet, tx);
+        }
+    }
+    fn event(&mut self, event: u16, tx: &mut dyn Transmit) {
+        self.server.event(event, tx);
+    }
+    fn disconnect(&mut self) {
+        if *self.owner == self.me {
+            self.server.disconnect();
+            *self.owner = Link::None;
+        }
+    }
+    fn is_connected(&self) -> bool {
+        *self.owner == self.me && self.server.is_connected()
+    }
+    fn max_cto(&self) -> usize {
+        self.server.max_cto()
+    }
+}
 
 /// Advance a cycle position in 0..1 by one tick at `freq` Hz. Non-finite or
 /// negative frequencies hold it.
@@ -153,7 +205,11 @@ Options:
         MonotonicClock,
     );
     let mut can = SocketCan::open(&ifname, cmd_id, res_id)?;
-    println!("xcp-demo-rust on {ifname}  cmd {cmd_id:#X}  res {res_id:#X}");
+    let mut eth = Ethernet::bind(XCP_PORT)?;
+    println!(
+        "xcp-demo-rust on {ifname}  cmd {cmd_id:#X}  res {res_id:#X}  and 0.0.0.0:{XCP_PORT} TCP/UDP"
+    );
+    let mut owner = Link::None;
 
     let period = Duration::from_millis(10);
     let mut next = Instant::now() + period;
@@ -162,7 +218,10 @@ Options:
     loop {
         let now = Instant::now();
         if now < next {
-            can.poll(&mut server, next - now)?;
+            // CAN gets the wait; Ethernet is checked without blocking, so
+            // neither starves (latency at most one 1 ms slice).
+            let slice = (next - now).min(Duration::from_millis(1));
+            poll_all(&mut can, &mut eth, &mut server, &mut owner, slice)?;
             continue;
         }
         next += period;
@@ -172,7 +231,11 @@ Options:
         sig_sawtooth.set(sawtooth_amplitude.get() * sawtooth(lagged(c_saw, sawtooth_phase.get())));
         counter_u8_value.set(counter_u8.get());
         counter_u16_value.set(counter_u16.get());
-        server.event(0, can.sender());
+        match owner {
+            Link::Can => server.event(0, can.sender()),
+            Link::Eth => server.event(0, eth.sender()),
+            Link::None => {}
+        }
 
         c_sine = advance(c_sine, sine_frequency.get());
         c_square = advance(c_square, square_frequency.get());
@@ -184,8 +247,33 @@ Options:
         if tick % U16_TICKS == 0 {
             counter_u16.update(|v| v.wrapping_add(1));
         }
-        can.poll(&mut server, Duration::ZERO)?;
+        poll_all(&mut can, &mut eth, &mut server, &mut owner, Duration::ZERO)?;
     }
+}
+
+fn poll_all(
+    can: &mut SocketCan,
+    eth: &mut Ethernet,
+    server: &mut CanServer,
+    owner: &mut Link,
+    wait: Duration,
+) -> std::io::Result<()> {
+    can.poll(
+        &mut Via {
+            server,
+            owner,
+            me: Link::Can,
+        },
+        wait,
+    )?;
+    eth.poll(
+        &mut Via {
+            server,
+            owner,
+            me: Link::Eth,
+        },
+        Duration::ZERO,
+    )
 }
 
 #[cfg(test)]
