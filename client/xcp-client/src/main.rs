@@ -1,5 +1,6 @@
 //! egui XCP master: connect, plot measurements, edit calibrations, watch DAQ.
 
+mod config;
 mod mdf;
 
 use eframe::egui;
@@ -75,6 +76,8 @@ struct XcpApp {
     record: bool,
     /// Recording filename; {date}, {time}, {datetime} are substituted.
     record_file: String,
+    /// `[stop] after_s` deadline: stop DAQ and recording then.
+    stop_at: Option<Instant>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -131,11 +134,22 @@ fn main() -> eframe::Result {
             "Usage: xcp-client [options]
 
 Options:
-  --a2l <file>   load this A2L at startup (also --a2l=<file>)
-  -h, --help     show this help"
+  --a2l <file>      load this A2L at startup (also --a2l=<file>)
+  --config <file>   load a session file (TOML); see examples/*.toml
+  --headless        run the session without a window (needs --config)
+  -h, --help        show this help"
         );
         return Ok(());
     }
+    let cfg = match arg_value("--config").map(|p| config::Config::load(&p)) {
+        None => config::Config::default(),
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            eprintln!("xcp-client: {e}");
+            std::process::exit(2);
+        }
+    };
+    let headless = cfg.headless || std::env::args().any(|a| a == "--headless");
     let shared = Arc::new(Mutex::new(Shared {
         status: "disconnected".into(),
         log: Vec::new(),
@@ -170,9 +184,39 @@ Options:
         window_s: 5.0,
         record: false,
         record_file: "{date}_{time}_Demo.mf4".into(),
+        stop_at: None,
     };
-    if let Some(path) = a2l_arg() {
+    if let Some(kind) = cfg.kind() {
+        app.kind = kind.into();
+        app.target = list_devices(kind)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| default_target(kind).into());
+    }
+    if let Some(t) = &cfg.connection.target {
+        app.target = t.clone();
+    }
+    if let Some(r) = &cfg.record {
+        app.record_file = r.file.clone();
+    }
+    if let Some(path) = arg_value("--a2l").or(cfg.connection.a2l.clone()) {
         load_module(&mut app, &path);
+    }
+    if headless {
+        std::process::exit(run_headless(&app, &cfg));
+    }
+    if cfg.connection.connect {
+        match startup(&app, &cfg) {
+            Ok(selected) => {
+                app.selected = selected;
+                app.record = cfg.record.is_some();
+                app.stop_at = cfg
+                    .stop
+                    .after_s
+                    .map(|s| Instant::now() + Duration::from_secs_f64(s));
+            }
+            Err(e) => app.shared.lock().unwrap().log(format!("config: {e}")),
+        }
     }
     eframe::run_native(
         "xcp-client",
@@ -184,6 +228,12 @@ Options:
 impl eframe::App for XcpApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
+        if self.stop_at.is_some_and(|t| Instant::now() >= t) {
+            self.stop_at = None;
+            self.record = false;
+            let _ = self.tx.send(Command::Stop);
+            let _ = self.tx.send(Command::Record(None));
+        }
         status_bar(ui, self);
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
         DockArea::new(&mut dock).show_inside(ui, &mut Viewer { app: self });
@@ -553,18 +603,126 @@ fn load_module(app: &mut XcpApp, path: &std::path::Path) {
     }
 }
 
-/// Parse `--a2l=<path>` or `--a2l <path>` from the command line.
-fn a2l_arg() -> Option<std::path::PathBuf> {
+/// Parse `--<name>=<value>` or `--<name> <value>` from the command line.
+fn arg_value(name: &str) -> Option<std::path::PathBuf> {
     let mut args = std::env::args().skip(1);
+    let prefix = format!("{name}=");
     while let Some(a) = args.next() {
-        if let Some(p) = a.strip_prefix("--a2l=") {
+        if let Some(p) = a.strip_prefix(&prefix) {
             return Some(p.into());
         }
-        if a == "--a2l" {
+        if a == name {
             return args.next().map(Into::into);
         }
     }
     None
+}
+
+/// Queue the session's connect, writes, recording and DAQ start on the
+/// worker; it runs them in order. Returns the selection as GUI checkboxes.
+fn startup(app: &XcpApp, cfg: &config::Config) -> Result<Vec<bool>, String> {
+    let mut module = app
+        .shared
+        .lock()
+        .unwrap()
+        .module
+        .clone()
+        .unwrap_or_else(simulator_module);
+    if cfg.measure.calibrations {
+        config::add_calibrations(&mut module);
+    }
+    let selected = config::select(&module, &cfg.measure.signals)?;
+    let mut writes = Vec::new();
+    for w in &cfg.write {
+        let index = module
+            .characteristics
+            .iter()
+            .position(|c| c.name == w.name)
+            .ok_or_else(|| format!("characteristic {:?} is not in the A2L", w.name))?;
+        writes.push(Command::Write {
+            index,
+            text: w.value.to_string(),
+        });
+    }
+    let mut mask = vec![false; module.measurements.len()];
+    for i in &selected {
+        mask[*i] = true;
+    }
+    let _ = app.tx.send(Command::Connect {
+        kind: app.kind.clone(),
+        target: app.target.clone(),
+        module: Box::new(module),
+    });
+    for w in writes {
+        let _ = app.tx.send(w);
+    }
+    if let Some(r) = &cfg.record {
+        let _ = app.tx.send(Command::Record(Some(r.file.clone())));
+    }
+    if cfg.measure.start {
+        let _ = app.tx.send(Command::Start { selected });
+    }
+    Ok(mask)
+}
+
+/// Run the session without a window, printing the log. Returns the exit code.
+fn run_headless(app: &XcpApp, cfg: &config::Config) -> i32 {
+    let mut printed = 0;
+    let print_log = |printed: &mut usize| {
+        let g = app.shared.lock().unwrap();
+        // The log drops its oldest lines when long; never index past it.
+        *printed = (*printed).min(g.log.len());
+        for line in &g.log[*printed..] {
+            println!("{line}");
+        }
+        *printed = g.log.len();
+    };
+    print_log(&mut printed);
+    if let Err(e) = startup(app, cfg) {
+        eprintln!("xcp-client: {e}");
+        return 2;
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        thread::sleep(Duration::from_millis(100));
+        print_log(&mut printed);
+        let g = app.shared.lock().unwrap();
+        if g.status.starts_with("connected") {
+            break;
+        }
+        if Instant::now() >= deadline
+            || g.log
+                .iter()
+                .any(|l| l.contains("failed") || l.starts_with("transport:"))
+        {
+            eprintln!(
+                "xcp-client: could not connect to {} {}",
+                app.kind, app.target
+            );
+            return 1;
+        }
+    }
+    let Some(after) = cfg.stop.after_s else {
+        println!("running until killed ([stop] after_s not set)");
+        loop {
+            thread::sleep(Duration::from_millis(200));
+            print_log(&mut printed);
+        }
+    };
+    let end = Instant::now() + Duration::from_secs_f64(after);
+    while Instant::now() < end {
+        thread::sleep(Duration::from_millis(200));
+        print_log(&mut printed);
+    }
+    let _ = app.tx.send(Command::Stop);
+    let _ = app.tx.send(Command::Record(None));
+    let _ = app.tx.send(Command::Disconnect);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.shared.lock().unwrap().status != "disconnected" {
+        thread::sleep(Duration::from_millis(50));
+    }
+    print_log(&mut printed);
+    0
 }
 
 fn open_transport(kind: &str, target: &str) -> Result<Box<dyn Transport>, String> {

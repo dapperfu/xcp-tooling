@@ -12,3 +12,4 @@ serde = { version = "1.0.229", features = ["derive"] }
 xcp-proto = { path = "../xcp-proto" }
 xcp-a2l = { path = "../xcp-a2l" }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+toml = "1.2.3"
