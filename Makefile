@@ -43,7 +43,7 @@ CLIENT_DIR   := client
 .DEFAULT_GOAL := help
 
 .PHONY: a2l-tool help all build server server-rust client test test-server \
-        test-server-rust test-client test-demo demo demo-rust signals demo-signals vcan run run-demo-c run-demo-rust demo-c demo-rust-server test-demo install deb setup \
+        test-server-rust test-client test-demo demo demo-rust signals demo-signals vcan run run-demo-c run-demo-rust run-client-c run-client-rust demo-c demo-rust-server test-demo install deb setup \
         fmt fmt-check lint check submodules clean
 
 help: ## List the targets
@@ -126,12 +126,18 @@ demo-rust-server: a2l-tool ## Build the Rust demo server (server-rust/) and writ
 	$(A2L_TOOL) --elf $(DEMO_R_BIN) --out $(DEMO_R_A2L)
 
 run-demo-c: vcan demo-c ## Bring up CAN_IF and run the C demo server (waves + counters)
-	@echo 'Client: make run A2L=$(DEMO_C_A2L)'
+	@echo 'Client: make run-client-c'
 	$(DEMO_C_BIN) $(CAN_IF)
 
 run-demo-rust: vcan demo-rust-server ## Bring up CAN_IF and run the Rust demo server (waves + counters)
-	@echo 'Client: make run A2L=$(DEMO_R_A2L)'
+	@echo 'Client: make run-client-rust'
 	$(DEMO_R_BIN) $(CAN_IF)
+
+run-client-c: ## Run xcp-client on CAN_IF against the C demo server (server-c/client.toml)
+	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- --config '$(abspath server-c/client.toml)'
+
+run-client-rust: ## Run xcp-client on CAN_IF against the Rust demo server (server-rust/client.toml)
+	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- --config '$(abspath server-rust/client.toml)'
 
 run: ## Run the desktop client (xcp-client); A2L=<file> loads it at startup
 	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- $(if $(A2L),--a2l '$(abspath $(A2L))')
