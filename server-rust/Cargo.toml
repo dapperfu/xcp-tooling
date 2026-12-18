@@ -1,6 +1,6 @@
 [package]
-name = "xcp-demo-server"
-description = "XCP demo server on SocketCAN: sine, square and sawtooth with calibratable frequency and amplitude"
+name = "xcp-demo-rust"
+description = "XCP demo server on SocketCAN: sine, square, sawtooth and two counters (Rust)"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"

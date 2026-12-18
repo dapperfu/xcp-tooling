@@ -1,21 +1,21 @@
-//! XCP demo server on Linux SocketCAN (default `vcan0`) with three test
-//! signals whose frequency and amplitude are calibration parameters.
+//! XCP demo server on Linux SocketCAN (default `vcan0`), Rust edition.
+//! Feature parity with `server-c/demo.c`.
 //!
-//! Measurements (event `10ms`): `sig_sine`, `sig_square`, `sig_sawtooth`,
-//! each in `-amplitude..=amplitude`.
+//! Measurements (event `10ms`): `sig_sine`, `sig_square`, `sig_sawtooth`
+//! (each `amplitude * wave(frequency * t - phase / 360)`, wave in -1..=1),
+//! `counter_u8_value`, `counter_u16_value`.
 //!
-//! Calibrations: `sine_freq_hz`, `sine_amplitude`, `square_freq_hz`,
-//! `square_amplitude`, `sawtooth_freq_hz`, `sawtooth_amplitude`. A frequency
-//! change keeps the wave's phase, so the signal does not jump.
+//! Calibrations, per wave `sine`, `square`, `sawtooth`:
+//! `<wave>_amplitude` (default 1), `<wave>_frequency` in Hz (default 1),
+//! `<wave>_phase` lag in degrees (default 0).
 //!
-//! ```text
-//! make run-demo          # brings up vcan0, builds, writes server/demo.a2l, runs
-//! ```
+//! Counters: `counter_u8` increments every 0.5 s, `counter_u16` every
+//! 0.05 s; both wrap. They are calibrations, so a master can write any start
+//! value; the `_value` measurements mirror them for DAQ.
 //!
-//! The master uses command identifier 0x7E0 and response identifier 0x7E1
-//! (override with `<ifname> <cmd_id> <res_id>`, hex accepted with `0x`).
+//! The master uses CAN id 0x7E0 for commands and 0x7E1 for responses.
 
-use std::f32::consts::TAU;
+use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 
 use xcp_server::net::MonotonicClock;
@@ -25,71 +25,109 @@ use xcp_server::{Config, Event, Server, Unit, Unrestricted, calibration, measure
 static EV_10MS: Event = Event::new(c"10ms", 10, Unit::Ms1);
 static EVENTS: [&Event; 1] = [&EV_10MS];
 
-/// Sine wave, `-sine_amplitude..=sine_amplitude`.
+/// Tick of the main loop, seconds.
+const TICK_S: f64 = 0.01;
+/// Ticks between `counter_u8` increments (0.5 s).
+const U8_TICKS: u32 = 50;
+/// Ticks between `counter_u16` increments (0.05 s).
+const U16_TICKS: u32 = 5;
+
+/// Sine wave.
 #[measurement(event = EV_10MS)]
 static sig_sine: f32 = 0.0;
-/// Square wave, `±square_amplitude`, 50 % duty.
+/// Square wave, 50 % duty.
 #[measurement(event = EV_10MS)]
 static sig_square: f32 = 0.0;
-/// Sawtooth wave, rising `-sawtooth_amplitude..sawtooth_amplitude`.
+/// Sawtooth wave, rising.
 #[measurement(event = EV_10MS)]
 static sig_sawtooth: f32 = 0.0;
+/// Mirror of `counter_u8`.
+#[measurement(event = EV_10MS)]
+static counter_u8_value: u8 = 0;
+/// Mirror of `counter_u16`.
+#[measurement(event = EV_10MS)]
+static counter_u16_value: u16 = 0;
 
-/// Sine frequency in Hz.
-#[calibration]
-static sine_freq_hz: f32 = 1.0;
 /// Sine amplitude (peak).
 #[calibration]
 static sine_amplitude: f32 = 1.0;
-/// Square frequency in Hz.
+/// Sine frequency in Hz.
 #[calibration]
-static square_freq_hz: f32 = 0.5;
+static sine_frequency: f32 = 1.0;
+/// Sine phase lag in degrees.
+#[calibration]
+static sine_phase: f32 = 0.0;
 /// Square amplitude (peak).
 #[calibration]
 static square_amplitude: f32 = 1.0;
-/// Sawtooth frequency in Hz.
+/// Square frequency in Hz.
 #[calibration]
-static sawtooth_freq_hz: f32 = 0.25;
+static square_frequency: f32 = 1.0;
+/// Square phase lag in degrees.
+#[calibration]
+static square_phase: f32 = 0.0;
 /// Sawtooth amplitude (peak).
 #[calibration]
 static sawtooth_amplitude: f32 = 1.0;
+/// Sawtooth frequency in Hz.
+#[calibration]
+static sawtooth_frequency: f32 = 1.0;
+/// Sawtooth phase lag in degrees.
+#[calibration]
+static sawtooth_phase: f32 = 0.0;
+/// Counter, +1 every 0.5 s, wraps at 255; write to set the next start value.
+#[calibration]
+static counter_u8: u8 = 0;
+/// Counter, +1 every 0.05 s, wraps at 65535; write to set the next start value.
+#[calibration]
+static counter_u16: u16 = 0;
 
 /// Classic CAN packets, and the C server's default DAQ pool.
 type CanServer = Server<Unrestricted, MonotonicClock, 8, 8, 8, 32, 256>;
 
-/// Advance a phase in 0..1 by `freq` Hz over `dt` seconds. Non-finite or
-/// negative frequencies hold the phase.
-fn advance(phase: f32, freq: f32, dt: f32) -> f32 {
-    if !freq.is_finite() || freq <= 0.0 {
-        return phase;
+/// Advance a cycle position in 0..1 by one tick at `freq` Hz. Non-finite or
+/// negative frequencies hold it.
+fn advance(cycle: f64, freq: f32) -> f64 {
+    let f = f64::from(freq);
+    if !f.is_finite() || f <= 0.0 {
+        return cycle;
     }
-    (phase + freq * dt).rem_euclid(1.0)
+    (cycle + f * TICK_S).rem_euclid(1.0)
 }
 
-fn sine(p: f32) -> f32 {
-    (TAU * p).sin()
+/// Position in 0..1 after a phase lag in degrees.
+fn lagged(cycle: f64, phase_deg: f32) -> f64 {
+    let ph = f64::from(phase_deg);
+    let ph = if ph.is_finite() { ph } else { 0.0 };
+    (cycle - ph / 360.0).rem_euclid(1.0)
 }
 
-fn square(p: f32) -> f32 {
+fn sine(p: f64) -> f32 {
+    (TAU * p).sin() as f32
+}
+
+fn square(p: f64) -> f32 {
     if p < 0.5 { 1.0 } else { -1.0 }
 }
 
-fn sawtooth(p: f32) -> f32 {
-    2.0 * p - 1.0
+fn sawtooth(p: f64) -> f32 {
+    (2.0 * p - 1.0) as f32
 }
 
 fn parse_id(s: Option<String>, default: u32) -> u32 {
-    s.and_then(|s| match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        Some(h) => u32::from_str_radix(h, 16).ok(),
-        None => s.parse().ok(),
-    })
+    s.and_then(
+        |s| match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            Some(h) => u32::from_str_radix(h, 16).ok(),
+            None => s.parse().ok(),
+        },
+    )
     .unwrap_or(default)
 }
 
 fn main() -> std::io::Result<()> {
     if std::env::args().skip(1).any(|a| a == "-h" || a == "--help") {
         println!(
-            "Usage: xcp-demo-server [ifname] [cmd_id] [res_id]
+            "Usage: xcp-demo-rust [ifname] [cmd_id] [res_id]
 
 Arguments:
   ifname       SocketCAN interface (default: vcan0)
@@ -110,17 +148,17 @@ Options:
     // annotated variables from the A2L file.
     let memory = unsafe { Unrestricted::new() };
     let mut server = CanServer::new(
-        Config::new("xcp_demo_server").events(&EVENTS),
+        Config::new("xcp_demo_rust").events(&EVENTS),
         memory,
         MonotonicClock,
     );
     let mut can = SocketCan::open(&ifname, cmd_id, res_id)?;
-    println!("xcp-demo-server on {ifname}  cmd {cmd_id:#X}  res {res_id:#X}");
+    println!("xcp-demo-rust on {ifname}  cmd {cmd_id:#X}  res {res_id:#X}");
 
     let period = Duration::from_millis(10);
-    let mut last = Instant::now();
-    let mut next = last + period;
-    let (mut p_sine, mut p_square, mut p_saw) = (0.0f32, 0.0f32, 0.0f32);
+    let mut next = Instant::now() + period;
+    let (mut c_sine, mut c_square, mut c_saw) = (0.0f64, 0.0f64, 0.0f64);
+    let mut tick: u32 = 0;
     loop {
         let now = Instant::now();
         if now < next {
@@ -128,17 +166,24 @@ Options:
             continue;
         }
         next += period;
-        let dt = (now - last).as_secs_f32();
-        last = now;
 
-        p_sine = advance(p_sine, sine_freq_hz.get(), dt);
-        p_square = advance(p_square, square_freq_hz.get(), dt);
-        p_saw = advance(p_saw, sawtooth_freq_hz.get(), dt);
-        sig_sine.set(sine_amplitude.get() * sine(p_sine));
-        sig_square.set(square_amplitude.get() * square(p_square));
-        sig_sawtooth.set(sawtooth_amplitude.get() * sawtooth(p_saw));
-
+        sig_sine.set(sine_amplitude.get() * sine(lagged(c_sine, sine_phase.get())));
+        sig_square.set(square_amplitude.get() * square(lagged(c_square, square_phase.get())));
+        sig_sawtooth.set(sawtooth_amplitude.get() * sawtooth(lagged(c_saw, sawtooth_phase.get())));
+        counter_u8_value.set(counter_u8.get());
+        counter_u16_value.set(counter_u16.get());
         server.event(0, can.sender());
+
+        c_sine = advance(c_sine, sine_frequency.get());
+        c_square = advance(c_square, square_frequency.get());
+        c_saw = advance(c_saw, sawtooth_frequency.get());
+        tick = tick.wrapping_add(1);
+        if tick % U8_TICKS == 0 {
+            counter_u8.update(|v| v.wrapping_add(1));
+        }
+        if tick % U16_TICKS == 0 {
+            counter_u16.update(|v| v.wrapping_add(1));
+        }
         can.poll(&mut server, Duration::ZERO)?;
     }
 }
@@ -150,7 +195,7 @@ mod tests {
     #[test]
     fn waves_stay_in_unit_range() {
         for i in 0..1000 {
-            let p = i as f32 / 1000.0;
+            let p = f64::from(i) / 1000.0;
             for v in [sine(p), square(p), sawtooth(p)] {
                 assert!((-1.0..=1.0).contains(&v));
             }
@@ -161,9 +206,11 @@ mod tests {
     }
 
     #[test]
-    fn advance_wraps_and_holds() {
-        assert!((advance(0.9, 2.0, 0.1) - 0.1).abs() < 1e-6);
-        assert_eq!(advance(0.3, 0.0, 1.0), 0.3);
-        assert_eq!(advance(0.3, f32::NAN, 1.0), 0.3);
+    fn advance_and_lag() {
+        assert!((advance(0.995, 1.0) - 0.005).abs() < 1e-9);
+        assert_eq!(advance(0.3, 0.0), 0.3);
+        assert_eq!(advance(0.3, f32::NAN), 0.3);
+        assert!((lagged(0.0, 90.0) - 0.75).abs() < 1e-9);
+        assert!((lagged(0.5, -90.0) - 0.75).abs() < 1e-9);
     }
 }
