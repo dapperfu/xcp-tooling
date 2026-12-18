@@ -23,3 +23,18 @@ Exit codes (headless): `0` done, `1` could not connect, `2` bad config.
 Examples: [record-60s.toml](record-60s.toml),
 [open-and-connect.toml](open-and-connect.toml),
 [simulator-headless.toml](simulator-headless.toml).
+
+## Signals (headless)
+
+| Signal | Effect |
+|---|---|
+| `SIGINT` (Ctrl-C), `SIGTERM` | Stop DAQ, finish the MDF file, disconnect, exit 0 — same as `[stop] after_s` |
+| `SIGHUP` | Close the current MDF, restart DAQ, record into a new file |
+
+For `SIGHUP` rotation, put `{time}` or `{datetime}` in `[record] file`, or the
+new file overwrites the old one. Both are to the second, so don't send two
+`SIGHUP`s in the same second.
+
+```bash
+kill -HUP $(pidof xcp-client)   # start a new MDF file
+```
