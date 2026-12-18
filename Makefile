@@ -3,8 +3,9 @@
 #
 # The reference servers live in server-reference: the C one (CMake) builds
 # into server-reference/c/build, the Rust one into server-reference/rust/target.
-# server/ is the demo server for `make run-demo`; the client tools (Rust,
-# cargo) build into client/target.
+# server-c/ and server-rust/ are the two demo servers (same signals, same
+# calibrations) for `make run-demo-c` / `make run-demo-rust`; the client tools
+# (Rust, cargo) build into client/target.
 # `make deb` packs the host tools into a .deb. `make help` lists the targets.
 #
 # Variables:
@@ -26,9 +27,12 @@ DEB_DEST   ?= build/deb
 SERVER_DIR   := server-reference/c
 SERVER_BUILD := $(SERVER_DIR)/build
 RUST_DIR     := server-reference/rust
-DEMO_DIR     := server
-DEMO_BIN     := $(DEMO_DIR)/target/release/xcp-demo-server
-DEMO_A2L     := $(DEMO_DIR)/demo.a2l
+DEMO_C_DIR   := server-c
+DEMO_C_BIN   := $(DEMO_C_DIR)/build/xcp_demo_c
+DEMO_C_A2L   := $(DEMO_C_DIR)/demo.a2l
+DEMO_R_DIR   := server-rust
+DEMO_R_BIN   := $(DEMO_R_DIR)/target/release/xcp-demo-rust
+DEMO_R_A2L   := $(DEMO_R_DIR)/demo.a2l
 A2L_TOOL     := client/target/release/xcp-a2l
 RUST_DEMO    := $(RUST_DIR)/target/release/examples/posix_demo
 SIGNALS      := $(RUST_DIR)/target/release/examples/signals_can
@@ -38,8 +42,8 @@ CLIENT_DIR   := client
 
 .DEFAULT_GOAL := help
 
-.PHONY: help all build server server-rust client test test-server \
-        test-server-rust test-client test-demo demo demo-rust signals demo-signals vcan run run-demo demo-server install deb setup \
+.PHONY: a2l-tool help all build server server-rust client test test-server \
+        test-server-rust test-client test-demo demo demo-rust signals demo-signals vcan run run-demo-c run-demo-rust demo-c demo-rust-server test-demo install deb setup \
         fmt fmt-check lint check submodules clean
 
 help: ## List the targets
@@ -81,8 +85,11 @@ test-server-rust: server-rust ## Test the Rust server: against the C core, its t
 test-client: ## Run the client workspace's tests (cargo test)
 	cd $(CLIENT_DIR) && $(CARGO) test --workspace
 
-test-demo: ## Run the demo server's tests
-	cd $(DEMO_DIR) && $(CARGO) test --release
+test-demo: ## Run both demo servers' tests
+	$(CMAKE) -S $(DEMO_C_DIR) -B $(DEMO_C_DIR)/build -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+	$(CMAKE) --build $(DEMO_C_DIR)/build
+	ctest --test-dir $(DEMO_C_DIR)/build --output-on-failure
+	cd $(DEMO_R_DIR) && $(CARGO) test --release
 
 ########################################################################
 # Run
@@ -106,13 +113,23 @@ vcan: ## Create and bring up the virtual CAN interface CAN_IF (needs sudo)
 demo-signals: signals ## Run the sine/square/sawtooth + LED server on CAN_IF (default vcan0)
 	$(SIGNALS) $(CAN_IF)
 
-demo-server: ## Build the demo server (server/) and write its A2L (server/demo.a2l)
-	cd $(DEMO_DIR) && $(CARGO) build --release
+a2l-tool:
 	cd $(CLIENT_DIR) && $(CARGO) build --release -p xcp-a2l
-	$(A2L_TOOL) --elf $(DEMO_BIN) $(if $(wildcard $(DEMO_A2L)),--a2l $(DEMO_A2L)) --out $(DEMO_A2L)
 
-run-demo: vcan demo-server ## Bring up CAN_IF and run the demo server: sine/square/sawtooth, tunable freq and amplitude
-	$(DEMO_BIN) $(CAN_IF)
+demo-c: a2l-tool ## Build the C demo server (server-c/) and write server-c/demo.a2l
+	$(CMAKE) -S $(DEMO_C_DIR) -B $(DEMO_C_DIR)/build -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+	$(CMAKE) --build $(DEMO_C_DIR)/build
+	$(A2L_TOOL) --elf $(DEMO_C_BIN) --map $(DEMO_C_DIR)/build/xcp_demo_c.map --out $(DEMO_C_A2L)
+
+demo-rust-server: a2l-tool ## Build the Rust demo server (server-rust/) and write server-rust/demo.a2l
+	cd $(DEMO_R_DIR) && $(CARGO) build --release
+	$(A2L_TOOL) --elf $(DEMO_R_BIN) --out $(DEMO_R_A2L)
+
+run-demo-c: vcan demo-c ## Bring up CAN_IF and run the C demo server (waves + counters)
+	$(DEMO_C_BIN) $(CAN_IF)
+
+run-demo-rust: vcan demo-rust-server ## Bring up CAN_IF and run the Rust demo server (waves + counters)
+	$(DEMO_R_BIN) $(CAN_IF)
 
 run: ## Run the desktop client (xcp-client); A2L=<file> loads it at startup
 	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- $(if $(A2L),--a2l '$(abspath $(A2L))')
@@ -134,7 +151,7 @@ setup: submodules ## Prepare a fresh checkout: submodules, rustfmt and clippy
 fmt: ## Format the Rust code (cargo fmt)
 	cd $(CLIENT_DIR) && $(CARGO) fmt --all
 	cd $(RUST_DIR) && $(CARGO) fmt --all
-	cd $(DEMO_DIR) && $(CARGO) fmt
+	cd $(DEMO_R_DIR) && $(CARGO) fmt
 
 fmt-check: ## Fail if the Rust code is not formatted
 	cd $(CLIENT_DIR) && $(CARGO) fmt --all -- --check
@@ -150,8 +167,9 @@ check: fmt-check lint test ## What to run before a commit: format check, lint, t
 submodules: ## Fetch the git submodules (.cursor/rules)
 	git submodule update --init --recursive
 
-clean: ## Remove the reference builds, server/target, client/target and the .deb
+clean: ## Remove the reference builds, the demo builds, client/target and the .deb
 	rm -rf $(SERVER_BUILD) $(DEB_DEST)
 	cd $(RUST_DIR) && $(CARGO) clean
 	cd $(CLIENT_DIR) && $(CARGO) clean
-	cd $(DEMO_DIR) && $(CARGO) clean
+	rm -rf $(DEMO_C_DIR)/build
+	cd $(DEMO_R_DIR) && $(CARGO) clean

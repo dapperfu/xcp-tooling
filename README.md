@@ -22,7 +22,7 @@ void loop()  { XCP_POLL(); XCP_EVENT("10ms"); }
 
 | Folder | Contents |
 | --- | --- |
-| [`server/`](server) | The demo server for `make run-demo`: brings up `vcan0` and serves a sine, a square and a sawtooth over XCP on CAN, each with a calibratable frequency (`*_freq_hz`) and amplitude (`*_amplitude`). Its A2L is written to `server/demo.a2l`. |
+| [`server-c/`](server-c), [`server-rust/`](server-rust) | Two demo servers with the same signals over XCP on CAN, one on the C reference core and one on the Rust one. Measurements `sig_sine`, `sig_square`, `sig_sawtooth`, `counter_u8_value`, `counter_u16_value`; calibrations `<wave>_amplitude` (1), `<wave>_frequency` in Hz (1), `<wave>_phase` lag in degrees (0), and the counters `counter_u8` (+1 every 0.5 s) and `counter_u16` (+1 every 0.05 s), which wrap and can be written to any value. Each writes its A2L to `demo.a2l` in its folder. |
 | [`server-reference/c/`](server-reference/c) | The XCP server (slave) in portable C99, with no heap and no OS required: memory read and write, one calibration page, dynamic DAQ lists with timestamps. Ports for Arduino (serial, UDP), ESP32 (TCP), FreeRTOS, bare metal, POSIX (TCP and UDP) and Linux SocketCAN. It is laid out as an Arduino and PlatformIO library (`library.properties`, `library.json`), with examples in `server-reference/c/examples` and host tests in `server-reference/c/tests`. |
 | [`server-reference/c/CONTRACT.md`](server-reference/c/CONTRACT.md) | The wire contract between server and client: framing per transport, the commands and their answers, DAQ packet layout, the annotation macros. |
 | [`server-reference/rust/`](server-reference/rust) | The same server in Rust (`no_std`, no heap): crates `xcp-server`, `xcp-wire` and `xcp-server-macros`, with `#[measurement]` and `#[calibration]` in place of the C macros, and transports for `embedded-can`, `embedded-io`, TCP, UDP and SocketCAN. It is tested against the C core. See its [README](server-reference/rust/README.md). |
@@ -46,7 +46,7 @@ lists them. It needs CMake and a C compiler for the server (Linux) and Rust
 | `make setup` | prepare a fresh checkout: git submodules, rustfmt and clippy |
 | `make build` | the server into `server-reference/c/build`, the Rust server into `server-reference/rust/target/release`, the client tools into `client/target/release` (`make server`, `make server-rust`, `make client` for one of them) |
 | `make test` | the server's tests (ctest, and the Rust master against its demo ECU), the Rust server's (`make test-server-rust`: against the C core, its transports, its demo ECU) and the client's (`cargo test`) |
-| `make run-demo` | bring up `vcan0` (`CAN_IF=...`, needs sudo the first time) and run the demo server in `server/`; then `make run A2L=server/demo.a2l` |
+| `make run-demo-c`, `make run-demo-rust` | bring up `vcan0` (`CAN_IF=...`, needs sudo the first time) and run the C or Rust demo server; then `make run A2L=server-c/demo.a2l` (or `server-rust/demo.a2l`) |
 | `make demo` | run `xcp_demo`, a demo ECU on TCP and UDP port 5555 (`PORT=...`), for trying the client without hardware; `make demo-rust` runs the one of the Rust server |
 | `make run` | run the desktop client |
 | `make install` | install `xcp-a2l` and `xcp-client` into `~/.cargo/bin` (`PREFIX=...`) |
