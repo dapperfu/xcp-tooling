@@ -1,0 +1,18 @@
+[package]
+name = "xcp-demo-server"
+description = "XCP demo server on SocketCAN: sine, square and sawtooth with calibratable frequency and amplitude"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+# Not part of the reference workspace.
+[workspace]
+
+[dependencies]
+xcp-server = { path = "../server-reference/rust/xcp-server", features = ["std", "macros"] }
+
+[profile.release]
+# DWARF for xcp-a2l
+debug = true
