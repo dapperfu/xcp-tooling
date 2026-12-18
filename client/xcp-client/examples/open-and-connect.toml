@@ -1,0 +1,7 @@
+# GUI: open an A2L and connect immediately. Nothing is started or recorded.
+#   xcp-client --config examples/open-and-connect.toml
+[connection]
+transport = "tcp"
+target    = "127.0.0.1:5555"
+a2l       = "demo.a2l"
+connect   = true
