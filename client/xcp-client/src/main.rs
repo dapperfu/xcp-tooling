@@ -7,6 +7,7 @@ use eframe::egui;
 use egui_dock::{DockArea, DockState, TabViewer};
 use egui_plot::{Line, Plot, PlotPoints};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -678,10 +679,21 @@ fn run_headless(app: &XcpApp, cfg: &config::Config) -> i32 {
         *printed = g.log.len();
     };
     print_log(&mut printed);
-    if let Err(e) = startup(app, cfg) {
-        eprintln!("xcp-client: {e}");
-        return 2;
+    let selected: Vec<usize> = match startup(app, cfg) {
+        Ok(mask) => (0..mask.len()).filter(|i| mask[*i]).collect(),
+        Err(e) => {
+            eprintln!("xcp-client: {e}");
+            return 2;
+        }
+    };
+    // SIGINT/SIGTERM end the run like [stop] after_s, so the MDF is finished;
+    // SIGHUP closes the current MDF and restarts DAQ into a new one.
+    let quit = Arc::new(AtomicBool::new(false));
+    let hup = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        let _ = signal_hook::flag::register(sig, Arc::clone(&quit));
     }
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGHUP, Arc::clone(&hup));
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         thread::sleep(Duration::from_millis(100));
@@ -702,16 +714,30 @@ fn run_headless(app: &XcpApp, cfg: &config::Config) -> i32 {
             return 1;
         }
     }
-    let Some(after) = cfg.stop.after_s else {
-        println!("running until killed ([stop] after_s not set)");
-        loop {
-            thread::sleep(Duration::from_millis(200));
-            print_log(&mut printed);
+    let end = cfg
+        .stop
+        .after_s
+        .map(|s| Instant::now() + Duration::from_secs_f64(s));
+    if end.is_none() {
+        println!("running until Ctrl-C ([stop] after_s not set)");
+    }
+    while end.is_none_or(|t| Instant::now() < t) {
+        if quit.load(Ordering::Relaxed) {
+            println!("interrupted; stopping");
+            break;
         }
-    };
-    let end = Instant::now() + Duration::from_secs_f64(after);
-    while Instant::now() < end {
-        thread::sleep(Duration::from_millis(200));
+        if hup.swap(false, Ordering::Relaxed) {
+            println!("SIGHUP: restarting DAQ and recording");
+            let _ = app.tx.send(Command::Stop);
+            let _ = app.tx.send(Command::Record(None));
+            if let Some(r) = &cfg.record {
+                let _ = app.tx.send(Command::Record(Some(r.file.clone())));
+            }
+            let _ = app.tx.send(Command::Start {
+                selected: selected.clone(),
+            });
+        }
+        thread::sleep(Duration::from_millis(100));
         print_log(&mut printed);
     }
     let _ = app.tx.send(Command::Stop);
