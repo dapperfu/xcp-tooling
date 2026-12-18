@@ -1,0 +1,20 @@
+# Headless: record every signal and calibration to MDF 4 for 60 s, then exit.
+#   xcp-client --config examples/record-60s.toml
+headless = true
+
+[connection]
+transport = "tcp"            # simulator | tcp | serial | socketcan
+target    = "127.0.0.1:5555"
+a2l       = "demo.a2l"     # A2L, MAP or SYM; relative to this file
+connect   = true
+
+[measure]
+signals      = ["*"]         # all measurements
+calibrations = true          # sample characteristics too
+start        = true
+
+[record]
+file = "{date}_{time}_run.mf4"
+
+[stop]
+after_s = 60
