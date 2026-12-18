@@ -1,7 +1,7 @@
 //! XCP server (slave) for `no_std` targets: calibration and dynamic DAQ.
 //!
-//! The Rust counterpart of the C server in `server/`, with the same commands
-//! and answers (`server/CONTRACT.md`). Annotate the variables, create a
+//! The Rust counterpart of the C server in `server-reference/c/`, with the same commands
+//! and answers (`server-reference/c/CONTRACT.md`). Annotate the variables, create a
 //! [`Server`], give it the command packets that arrive and call
 //! [`Server::event`] at each measurement raster:
 //!

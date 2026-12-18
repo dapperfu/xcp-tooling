@@ -80,13 +80,13 @@ make demo-rust
 ```
 
 The tests need a C compiler: `tests/differential.rs` compiles
-`server/src/xcp_core.c` in six configurations and sends 150 random streams of
+`server-reference/c/src/xcp_core.c` in six configurations and sends 150 random streams of
 commands, events and disconnects to each and to the Rust core. Responses, DAQ
 packets and the memory afterwards must be equal. `tests/transports.rs` covers
 the framing and each transport except SocketCAN. `xcp-wire/tests/packets.rs`
 checks the packets against known bytes in both byte orders, and that `parse`
 reads what `encode` writes. `make test-server-rust` also
-runs the C server's host test (`server/tests/test_demo.py`) against the Rust
+runs the C server's host test (`server-reference/c/tests/test_demo.py`) against the Rust
 demo ECU, and the master of `client/xcp-proto`, which builds and reads its
 packets with `xcp-wire` too (`client/xcp-proto/tests/demo_ecu.rs`).
 

@@ -62,7 +62,7 @@ Addresses
 - 32-bit XCP address = link address from the .map / ELF. On AVR the 0x800000 data-space offset is masked off,
   so map addresses can be used unchanged. The host demo is linked non-PIE for the same reason.
 
-Host demo (`server/build/xcp_demo [port]`, map at `server/build/xcp_demo.map`, DWARF in the ELF)
+Host demo (`server-reference/c/build/xcp_demo [port]`, map at `server-reference/c/build/xcp_demo.map`, DWARF in the ELF)
 - `demo_counter` uint32, measurement, +1 every 10 ms while enabled
 - `demo_sine`    float32, measurement, `demo_gain * sin(2*pi*t)`, 1 Hz
 - `demo_gain`    float32, calibration, default 1.0

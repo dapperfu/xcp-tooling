@@ -1,6 +1,6 @@
 //! XCP demo ECU for Linux: TCP and UDP on port 5555, or the port given as
 //! the first argument. The Rust counterpart of
-//! `server/examples/posix_demo/main.c`, with the same variables, so the C
+//! `server-reference/c/examples/posix_demo/main.c`, with the same variables, so the C
 //! server's host test and the desktop client work with either.
 //!
 //! Measurement:  demo_counter (u32), demo_sine (f32)

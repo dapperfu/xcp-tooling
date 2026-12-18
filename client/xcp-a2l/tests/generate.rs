@@ -26,7 +26,7 @@ fn build(name: &str, extra: &[&str], swapped: bool) -> Option<Built> {
         .args(["-g", "-fno-pie", "-no-pie"])
         .args(extra)
         .arg("-I")
-        .arg(here.join("../../server/src"))
+        .arg(here.join("../../server-reference/c/src"))
         .args(&sources)
         .arg(format!("-Wl,-Map,{}", map.display()))
         .arg("-o")

@@ -5,6 +5,6 @@ edition = "2024"
 
 [dependencies]
 # The packets of the protocol, shared with the Rust server.
-xcp-wire = { path = "../../server-rust/xcp-wire" }
+xcp-wire = { path = "../../server-reference/rust/xcp-wire" }
 serialport = { version = "4.10.1", default-features = false }
 libc = "0.2"

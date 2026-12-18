@@ -19,8 +19,8 @@
 //! ```
 //!
 //! The command and error numbers are those of the public pyxcp constants
-//! (<https://github.com/christoph2/pyxcp>), as in `server/CONTRACT.md`. The
-//! layouts are those of the C server (`server/src/xcp_core.c`), for address
+//! (<https://github.com/christoph2/pyxcp>), as in `server-reference/c/CONTRACT.md`. The
+//! layouts are those of the C server (`server-reference/c/src/xcp_core.c`), for address
 //! granularity BYTE.
 
 #![no_std]

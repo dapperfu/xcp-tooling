@@ -83,7 +83,7 @@ impl<'a> DaqElements<'a> {
 ///
 /// The layouts are for address granularity BYTE, the only one the servers
 /// here have. [`Command::parse`] asks of each command the length the C
-/// server asks (`server/src/xcp_core.c`), which for some is less than the
+/// server asks (`server-reference/c/src/xcp_core.c`), which for some is less than the
 /// whole packet of the standard; a field in the part that may be missing
 /// then reads as 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -835,7 +835,7 @@ OUTPUT(app.elf elf32-littlearm)
     #[test]
     fn elf_demo_types() {
         let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/build/xcp_demo");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server-reference/c/build/xcp_demo");
         if !path.exists() {
             return;
         }

@@ -1,4 +1,4 @@
-//! The Rust core against the C core (`server/src/xcp_core.c`).
+//! The Rust core against the C core (`server-reference/c/src/xcp_core.c`).
 //!
 //! Random streams of commands, events and disconnects go to both, each with
 //! the same memory window. Every response, every DAQ packet and the memory
@@ -169,7 +169,7 @@ fn build_c(
     timestamp: bool,
 ) -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let c = here.join("../../server/src");
+    let c = here.join("../../c/src");
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "xcp_c_{cto}_{dto}_{daq}_{odt}_{entry}_{}",
         timestamp as u8

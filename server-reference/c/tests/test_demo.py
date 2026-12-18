@@ -3,7 +3,7 @@
 CONNECT, UPLOAD/DOWNLOAD and a DAQ run over TCP and UDP.
 
 XCP_DEMO names another demo ECU with the same variables, for example the
-Rust one (server-rust); its addresses then come from nm instead of the
+Rust one (server-reference/rust); its addresses then come from nm instead of the
 linker map."""
 import os, re, socket, struct, subprocess, sys, time
 

@@ -1,6 +1,6 @@
 //! The protocol layer: session, memory transfer, calibration and dynamic DAQ.
 //!
-//! [`Server`] is the Rust counterpart of `server/src/xcp_core.c`, with the
+//! [`Server`] is the Rust counterpart of `server-reference/c/src/xcp_core.c`, with the
 //! same commands, responses and error codes. It does no input or output:
 //! [`Server::command`] takes one command packet and [`Server::event`] samples
 //! the running DAQ lists of an event channel, and both hand their packets to

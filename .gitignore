@@ -20,7 +20,8 @@
 !reference/*.pdf
 
 # Build trees
-server/build/
+server-reference/c/build/
 client/target/
-server-rust/target/
+server-reference/rust/target/
+server/target/
 build/

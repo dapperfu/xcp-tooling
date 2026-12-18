@@ -1,5 +1,5 @@
 //! XCP demo ECU on Linux SocketCAN, the Rust counterpart of
-//! `server/examples/posix_demo/can_demo.c`.
+//! `server-reference/c/examples/posix_demo/can_demo.c`.
 //!
 //! ```text
 //! sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0
