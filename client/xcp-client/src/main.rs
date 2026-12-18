@@ -171,6 +171,7 @@ Options:
 impl eframe::App for XcpApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
+        status_bar(ui, self);
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
         DockArea::new(&mut dock).show_inside(ui, &mut Viewer { app: self });
         self.dock = dock;
@@ -178,63 +179,108 @@ impl eframe::App for XcpApp {
 }
 
 fn connect_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
-    let status = app.shared.lock().unwrap().status.clone();
-    ui.label(&status);
-    egui::ComboBox::from_label("Transport")
-        .selected_text(&app.kind)
-        .show_ui(ui, |ui| {
-            for kind in ["Simulator", "TCP", "Serial", "SocketCAN"] {
-                if ui
-                    .selectable_value(&mut app.kind, kind.into(), kind)
-                    .changed()
-                {
-                    app.target = list_devices(kind)
-                        .into_iter()
-                        .next()
-                        .unwrap_or_else(|| default_target(kind).into());
+    egui::Grid::new("connect_grid")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Transport:");
+            egui::ComboBox::from_id_salt("transport")
+                .selected_text(&app.kind)
+                .show_ui(ui, |ui| {
+                    for kind in ["Simulator", "TCP", "Serial", "SocketCAN"] {
+                        if ui
+                            .selectable_value(&mut app.kind, kind.into(), kind)
+                            .changed()
+                        {
+                            app.target = list_devices(kind)
+                                .into_iter()
+                                .next()
+                                .unwrap_or_else(|| default_target(kind).into());
+                        }
+                    }
+                });
+            ui.end_row();
+
+            ui.label(match app.kind.as_str() {
+                "Serial" => "Serial port:",
+                "SocketCAN" => "CAN interface:",
+                "Simulator" => "Connection:",
+                _ => "Host:port:",
+            });
+            match app.kind.as_str() {
+                "Simulator" => {
+                    ui.weak("built-in slave");
+                }
+                "TCP" => {
+                    ui.text_edit_singleline(&mut app.target);
+                }
+                kind => {
+                    let devices = list_devices(kind);
+                    if devices.is_empty() {
+                        ui.text_edit_singleline(&mut app.target);
+                    } else {
+                        egui::ComboBox::from_id_salt("device")
+                            .selected_text(&app.target)
+                            .show_ui(ui, |ui| {
+                                for dev in &devices {
+                                    ui.selectable_value(&mut app.target, dev.clone(), dev);
+                                }
+                            });
+                    }
                 }
             }
+            ui.end_row();
+
+            if app.kind == "SocketCAN" {
+                ui.label("CAN IDs:");
+                ui.weak("command 0x7E0, response 0x7E1");
+                ui.end_row();
+            }
+
+            ui.label("Description:");
+            if ui.button("Open A2L or MAP").clicked()
+                && let Some(path) = rfd::FileDialog::new().pick_file()
+            {
+                load_module(app, &path);
+            }
+            ui.end_row();
         });
-    ui.label(match app.kind.as_str() {
-        "Serial" => "Serial port",
-        "SocketCAN" => "CAN interface (command 0x7E0, response 0x7E1)",
-        "Simulator" => "Ignored for the built-in slave",
-        _ => "Host:port",
-    });
-    let devices = list_devices(&app.kind);
-    if !devices.is_empty() {
-        egui::ComboBox::from_label("Device")
-            .selected_text(&app.target)
-            .show_ui(ui, |ui| {
-                for dev in &devices {
-                    ui.selectable_value(&mut app.target, dev.clone(), dev);
-                }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.button("Connect").clicked() {
+            let module = app
+                .shared
+                .lock()
+                .unwrap()
+                .module
+                .clone()
+                .unwrap_or_else(simulator_module);
+            app.selected = vec![true; module.measurements.len()];
+            let _ = app.tx.send(Command::Connect {
+                kind: app.kind.clone(),
+                target: app.target.clone(),
+                module: Box::new(module),
             });
-    }
-    ui.text_edit_singleline(&mut app.target);
-    if ui.button("Open A2L or MAP").clicked()
-        && let Some(path) = rfd::FileDialog::new().pick_file()
-    {
-        load_module(app, &path);
-    }
-    if ui.button("Connect").clicked() {
-        let module = app
-            .shared
-            .lock()
-            .unwrap()
-            .module
-            .clone()
-            .unwrap_or_else(simulator_module);
-        app.selected = vec![true; module.measurements.len()];
-        let _ = app.tx.send(Command::Connect {
-            kind: app.kind.clone(),
-            target: app.target.clone(),
-            module: Box::new(module),
+        }
+        if ui.button("Disconnect").clicked() {
+            let _ = app.tx.send(Command::Disconnect);
+        }
+    });
+}
+
+fn status_bar(ui: &mut egui::Ui, app: &XcpApp) {
+    let status = app.shared.lock().unwrap().status.clone();
+    let connected = status.starts_with("connected");
+    let fill = if connected {
+        egui::Color32::from_rgb(0x1F, 0x5E, 0x3B) // evergreen
+    } else {
+        egui::Color32::from_rgb(0x8A, 0x2B, 0x1A) // burnt red
+    };
+    egui::Panel::bottom("status_bar")
+        .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 4)))
+        .show(ui, |ui| {
+            ui.colored_label(egui::Color32::WHITE, &status);
         });
-    }
-    if ui.button("Disconnect").clicked() {
-        let _ = app.tx.send(Command::Disconnect);
-    }
 }
 
 fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
