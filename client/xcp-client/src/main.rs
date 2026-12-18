@@ -79,6 +79,9 @@ struct XcpApp {
     record: bool,
     /// Recording filename; {date}, {time}, {datetime} are substituted.
     record_file: String,
+    /// Folder recordings are saved in; defaults to the working directory the
+    /// client was started from.
+    record_dir: String,
     /// `[stop] after_s` deadline: stop DAQ and recording then.
     stop_at: Option<Instant>,
 }
@@ -188,6 +191,9 @@ Options:
         window_s: 5.0,
         record: false,
         record_file: "{date}_{time}_Demo.mf4".into(),
+        record_dir: std::env::current_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|_| ".".into()),
         stop_at: None,
     };
     if let Some(kind) = cfg.kind() {
@@ -201,7 +207,15 @@ Options:
         app.target = t.clone();
     }
     if let Some(r) = &cfg.record {
-        app.record_file = r.file.clone();
+        // The session file's record path is already absolute: show it as
+        // folder + file name.
+        let path = std::path::Path::new(&r.file);
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+            app.record_dir = dir.display().to_string();
+            app.record_file = name.to_string_lossy().into_owned();
+        } else {
+            app.record_file = r.file.clone();
+        }
     }
     if let Some(path) = arg_value("--a2l").or(cfg.connection.a2l.clone()) {
         // A missing or broken file must not leave the simulator's module in
@@ -437,8 +451,14 @@ fn measure_ui(ui: &mut egui::Ui, app: &mut XcpApp) {
         {
             let _ = app
                 .tx
-                .send(Command::Record(app.record.then(|| app.record_file.clone())));
+                .send(Command::Record(app.record.then(|| record_path(app))));
         }
+        ui.label("Folder");
+        ui.add_enabled(
+            !app.record,
+            egui::TextEdit::singleline(&mut app.record_dir).desired_width(220.0),
+        )
+        .on_hover_text("Save folder; defaults to where xcp-client was started");
         ui.add_enabled(
             !app.record,
             egui::TextEdit::singleline(&mut app.record_file).desired_width(220.0),
@@ -565,6 +585,19 @@ fn simulator_module() -> Module {
         "#,
     )
     .expect("built-in A2L")
+}
+
+/// The recording file: the file name pattern inside the save folder (an
+/// absolute file name is used as it is).
+fn record_path(app: &XcpApp) -> String {
+    let dir = app.record_dir.trim();
+    if dir.is_empty() {
+        return app.record_file.clone();
+    }
+    std::path::Path::new(dir)
+        .join(&app.record_file)
+        .display()
+        .to_string()
 }
 
 /// Default target text for a transport with no enumerable devices.
