@@ -1,0 +1,10 @@
+# xcp-client session for the c demo server: SocketCAN on vcan0, its A2L,
+# connect at startup. Used by `make run-client-c`.
+[connection]
+transport = "socketcan"
+target    = "vcan0"
+a2l       = "demo.a2l"
+connect   = true
+
+[measure]
+start = true
