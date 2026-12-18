@@ -97,8 +97,8 @@ vcan: ## Create and bring up the virtual CAN interface CAN_IF (needs sudo)
 demo-signals: signals ## Run the sine/square/sawtooth + LED server on CAN_IF (default vcan0)
 	$(SIGNALS) $(CAN_IF)
 
-run: ## Run the desktop client (xcp-client)
-	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client
+run: ## Run the desktop client (xcp-client); A2L=<file> loads it at startup
+	cd $(CLIENT_DIR) && $(CARGO) run --release -p xcp-client -- $(if $(A2L),--a2l '$(abspath $(A2L))')
 
 install: ## Install xcp-a2l and xcp-client into PREFIX/bin
 	$(CARGO) install --locked --root $(PREFIX) --path $(CLIENT_DIR)/xcp-a2l
