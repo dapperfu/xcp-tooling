@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xcp-client · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-pc">On the PC</span>
+  <h1>xcp-client</h1>
+  <p>The desktop app: connect, plot measurements, edit calibrations, record to MDF 4.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html" class="here">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p>The desktop app for XCP, written in Rust with egui. Load an A2L, connect, and the controller's
+  variables become plots you can watch and values you can change, without rebuilding the firmware.</p>
+  <figure>
+    <img src="img/xcp-client-server-c.png" alt="xcp-client Measure tab plotting sine, square and sawtooth">
+    <figcaption>The Measure tab, following the newest 5 s of three waves from <a href="demo-server-c.html">server-c</a>.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>Tabs</h2>
+  <div class="grid">
+    <div class="card"><h3>Connect</h3><p>Pick the transport (simulator, TCP, UDP, serial, SocketCAN), the target, and the A2L or MAP file.</p></div>
+    <div class="card"><h3>Measure</h3><p>Tick measurements to plot them live via DAQ, with auto scroll over a set window and MDF 4 recording to a chosen folder.</p></div>
+    <div class="card"><h3>Calibrate</h3><p>Read and write characteristics while the controller runs.</p></div>
+    <div class="card"><h3>DAQ</h3><p>The DAQ setup the client built: lists, ODTs, events.</p></div>
+    <div class="card"><h3>Log</h3><p>Every command and response, for debugging a new server.</p></div>
+  </div>
+  <p>The toolbar holds Disconnect, Start/Stop DAQ, and zoom modes: box, time only, value only, pan and fit.</p>
+</section>
+
+<section>
+  <h2>Session files</h2>
+  <p><code>xcp-client --config session.toml</code> sets everything up at start. Every key is optional:</p>
+<pre><code>headless = true            # no window; log to stdout and exit when done
+
+[connection]
+transport = "tcp"          # simulator | tcp | serial | socketcan
+target    = "127.0.0.1:5555"
+a2l       = "demo.a2l"     # A2L, MAP or SYM; relative to this file
+connect   = true
+
+[measure]
+signals      = ["*"]       # measurement names; "*" = all
+calibrations = true        # also sample every characteristic via DAQ
+start        = true
+
+[record]
+file = "{date}_{time}_run.mf4"
+
+[[write]]                  # calibration writes after connecting
+name  = "demo_gain"
+value = 2.5
+
+[stop]
+after_s = 60</code></pre>
+  <p>With <code>headless = true</code> it records a test run from a script or CI job with no display.</p>
+</section>
+
+<section>
+  <h2>Run it</h2>
+<pre><code>make run A2L=server-c/demo.a2l   # open the app with an A2L
+make run-client-c                # session for the C demo on vcan0
+make run-client-rust             # session for the Rust demo on vcan0</code></pre>
+  <p>Built on <a href="xcp-proto.html">xcp-proto</a> for the protocol and <a href="xcp-a2l.html">xcp-a2l</a> for reading A2L files.</p>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
