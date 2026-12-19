@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>server-c · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-demo">Demo</span>
+  <h1>server-c</h1>
+  <p>A demo ECU on the C reference server: three waves and two counters, served over CAN and Ethernet at once.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html" class="here">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p>The C demo server (<code>server-c/</code>, binary <code>xcp_demo_c</code>) is a stand-in for real
+  firmware, built on the <a href="server-reference-c.html">C reference core</a>. It matches
+  <a href="demo-server-rs.html">demo-server-rs</a> signal for signal, so the same client session works against either.</p>
+</section>
+
+<section>
+  <h2>Transports, both at once</h2>
+  <div class="grid">
+    <div class="card"><h3>XCP on CAN</h3><p>Linux SocketCAN, default <code>vcan0</code>. Commands on id <code>0x7E0</code>, responses on <code>0x7E1</code>.</p></div>
+    <div class="card"><h3>XCP on Ethernet</h3><p>TCP and UDP on <code>0.0.0.0:5555</code> (<code>transport.c</code>).</p></div>
+    <div class="card"><h3>One master at a time</h3><p>A CONNECT on either transport takes the session over.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Signals</h2>
+  <table>
+    <tr><th>Kind</th><th>Name</th><th>Notes</th></tr>
+    <tr><td>Measurement (10 ms)</td><td><code>sig_sine</code>, <code>sig_square</code>, <code>sig_sawtooth</code></td><td><code>amplitude · wave(frequency · t − phase / 360)</code></td></tr>
+    <tr><td>Measurement (10 ms)</td><td><code>counter_u8_value</code>, <code>counter_u16_value</code></td><td>Mirrors of the counters, for DAQ</td></tr>
+    <tr><td>Calibration</td><td><code>&lt;wave&gt;_amplitude</code>, <code>_frequency</code>, <code>_phase</code></td><td>Peak (1), Hz (1), lag in degrees (0)</td></tr>
+    <tr><td>Calibration</td><td><code>counter_u8</code>, <code>counter_u16</code></td><td>+1 every 0.5 s and 0.05 s, wrap; write any start value</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>How the signals are declared</h2>
+<pre><code>volatile float XCP_MEAS(sig_sine, "10ms");
+volatile float XCP_CAL(sine_frequency);   /* set to 1 Hz at start */</code></pre>
+  <p>The wave math lives in <code>waves.h</code> and is checked by <code>test_waves.c</code>. The build
+  writes a map file, and <a href="xcp-a2l.html">xcp-a2l</a> turns ELF and map into <code>server-c/demo.a2l</code>.</p>
+</section>
+
+<section>
+  <h2>Run it</h2>
+<pre><code>make run-demo-c     # bring up vcan0, build, write demo.a2l, run
+make run-client-c   # second terminal: xcp-client with server-c/client.toml</code></pre>
+  <p>From the <code>.deb</code>: <code>xcp_demo_c vcan0</code>, then
+  <code>xcp-client --config /opt/e200-tooling/share/examples/server-c/client.toml</code>.</p>
+  <figure>
+    <img src="img/xcp-client-server-c.png" alt="xcp-client Measure tab plotting the three waves from xcp_demo_c">
+    <figcaption>xcp-client on the Measure tab, 5 s of sine, square and sawtooth from <code>xcp_demo_c</code>.</figcaption>
+  </figure>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
