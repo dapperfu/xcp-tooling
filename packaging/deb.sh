@@ -11,6 +11,11 @@
 # prepends ${DEB_PREFIX}/bin for login shells.
 #
 # `make deb` sets DEB_PREFIX, DEB_DEST and CLIENT_DIR and runs this script.
+#
+# A cross build (`make deb-rpi`, packaging/deb-rpi.sh) also sets DEB_ARCH,
+# STRIP and the paths of each binary and A2L (XCP_A2L_BIN, XCP_CLIENT_BIN,
+# DEMO_C_BIN, DEMO_RUST_BIN, DEMO_C_A2L, DEMO_RUST_A2L). When DEB_ARCH is not
+# the host's architecture the packaged programs are not run.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -35,7 +40,8 @@ need() {
 need dpkg-deb
 need dpkg-shlibdeps
 need install
-need strip
+strip=${STRIP:-strip}
+need "$strip"
 need gzip
 
 case "$prefix" in
@@ -57,7 +63,14 @@ if [ "$version" != "$client_version" ]; then
     exit 1
 fi
 
-arch=$(dpkg --print-architecture)
+host_arch=$(dpkg --print-architecture)
+arch=${DEB_ARCH:-$host_arch}
+a2l_bin=${XCP_A2L_BIN:-$client/target/release/xcp-a2l}
+client_bin=${XCP_CLIENT_BIN:-$client/target/release/xcp-client}
+demo_c_bin=${DEMO_C_BIN:-$demo_c/build/xcp_demo_c}
+demo_rust_bin=${DEMO_RUST_BIN:-$demo_rust/target/release/xcp-demo-rust}
+demo_c_a2l=${DEMO_C_A2L:-$demo_c/demo.a2l}
+demo_rust_a2l=${DEMO_RUST_A2L:-$demo_rust/demo.a2l}
 stage=$dest/stage
 extract=$dest/extract
 out=$dest/${pkg}_${version}_${arch}.deb
@@ -69,12 +82,13 @@ mkdir -p "$stage/DEBIAN" \
     "$stage/etc/profile.d" \
     "$stage/usr/share/doc/$pkg"
 
-for src in "$client/target/release/xcp-a2l" "$client/target/release/xcp-client" \
-    "$demo_c/build/xcp_demo_c" "$demo_rust/target/release/xcp-demo-rust"; do
-    bin=$(basename "$src")
+for pair in "$a2l_bin:xcp-a2l" "$client_bin:xcp-client" \
+    "$demo_c_bin:xcp_demo_c" "$demo_rust_bin:xcp-demo-rust"; do
+    src=${pair%:*}
+    bin=${pair##*:}
     if [ -x "$src" ]; then
         install -m 0755 "$src" "$stage$prefix/bin/$bin"
-        strip --strip-unneeded "$stage$prefix/bin/$bin"
+        "$strip" --strip-unneeded "$stage$prefix/bin/$bin"
         ln -s "$prefix/bin/$bin" "$stage/usr/bin/$bin"
     else
         echo "$pkg: missing $src (run make client demo-c demo-rust-server first)" >&2
@@ -83,17 +97,19 @@ for src in "$client/target/release/xcp-a2l" "$client/target/release/xcp-client" 
 done
 
 mkdir -p "$stage$prefix/share/a2l"
-for pair in "$demo_c:xcp_demo_c" "$demo_rust:xcp-demo-rust"; do
-    demo=${pair%:*}
-    bin=${pair##*:}
+for triple in "$demo_c:xcp_demo_c:$demo_c_a2l" "$demo_rust:xcp-demo-rust:$demo_rust_a2l"; do
+    demo=${triple%%:*}
+    rest=${triple#*:}
+    bin=${rest%%:*}
+    a2l=${rest#*:}
     name=$(basename "$demo")
-    for f in demo.a2l client.toml; do
-        if [ ! -f "$demo/$f" ]; then
-            echo "$pkg: missing $demo/$f" >&2
+    for f in "$a2l" "$demo/client.toml"; do
+        if [ ! -f "$f" ]; then
+            echo "$pkg: missing $f" >&2
             exit 1
         fi
     done
-    install -m 0644 "$demo/demo.a2l" "$stage$prefix/share/a2l/$bin.a2l"
+    install -m 0644 "$a2l" "$stage$prefix/share/a2l/$bin.a2l"
     mkdir -p "$stage$prefix/share/examples/$name"
     sed "s|^a2l *= *\"demo.a2l\"|a2l       = \"$prefix/share/a2l/$bin.a2l\"|" \
         "$demo/client.toml" > "$stage$prefix/share/examples/$name/client.toml"
@@ -239,6 +255,12 @@ link=$(readlink "$extract/usr/bin/xcp-a2l")
 if [ "$link" != "$prefix/bin/xcp-a2l" ]; then
     echo "$pkg: /usr/bin/xcp-a2l points at $link" >&2
     exit 1
+fi
+# A foreign-architecture package cannot run here: stop before the smoke tests.
+if [ "$arch" != "$host_arch" ]; then
+    rm -rf "$stage" "$extract"
+    echo "$out"
+    exit 0
 fi
 "$extract$prefix/bin/xcp-a2l" --help >/dev/null 2>&1
 

@@ -13,6 +13,8 @@
 #   PORT        TCP and UDP port of the demo ECU (default: 5555)
 #   PREFIX      where `make install` puts the tools (default: ~/.cargo)
 #   DEB_PREFIX  prefix of the host tools inside the .deb (default: /opt/e200-tooling)
+#   RPI_ARCH    architecture of `make deb-rpi`: arm64 (default) or armhf
+#   DOCKER      the container command for `make deb-rpi` (default: docker)
 #   CMAKE, CARGO  the commands to use
 ########################################################################
 
@@ -23,6 +25,9 @@ PORT       ?= 5555
 PREFIX     ?= $(HOME)/.cargo
 DEB_PREFIX ?= /opt/e200-tooling
 DEB_DEST   ?= build/deb
+RPI_ARCH   ?= arm64
+DOCKER     ?= docker
+RPI_IMAGE  ?= xcp-tooling-rpi
 
 SERVER_DIR   := server-reference/c
 SERVER_BUILD := $(SERVER_DIR)/build
@@ -43,7 +48,7 @@ CLIENT_DIR   := client
 .DEFAULT_GOAL := help
 
 .PHONY: a2l-tool help all build server server-rust client test test-server \
-        test-server-rust test-client test-demo demo demo-rust signals demo-signals vcan run run-demo-c run-demo-rust run-client-c run-client-rust demo-c demo-rust-server test-demo install deb setup \
+        test-server-rust test-client test-demo demo demo-rust signals demo-signals vcan run run-demo-c run-demo-rust run-client-c run-client-rust demo-c demo-rust-server test-demo install deb deb-rpi setup \
         fmt fmt-check lint check submodules clean
 
 help: ## List the targets
@@ -148,6 +153,12 @@ install: ## Install xcp-a2l and xcp-client into PREFIX/bin
 
 deb: client demo-c demo-rust-server ## Build a .deb of xcp-a2l, xcp-client and the demo servers
 	DEMO_C_DIR='$(abspath $(DEMO_C_DIR))' DEMO_RUST_DIR='$(abspath $(DEMO_R_DIR))' DEB_PREFIX='$(DEB_PREFIX)' DEB_DEST='$(abspath $(DEB_DEST))' CLIENT_DIR='$(abspath $(CLIENT_DIR))' packaging/deb.sh
+
+deb-rpi: ## Cross-build the .deb for a Raspberry Pi in Docker (RPI_ARCH=arm64|armhf, build/deb-rpi)
+	$(DOCKER) build -t $(RPI_IMAGE) -f packaging/rpi.Dockerfile packaging
+	$(DOCKER) run --rm -u $$(id -u):$$(id -g) -v '$(CURDIR)':/src -w /src \
+		-e RPI_ARCH=$(RPI_ARCH) -e DEB_PREFIX='$(DEB_PREFIX)' -e BUILD_TYPE=$(BUILD_TYPE) \
+		$(RPI_IMAGE) packaging/deb-rpi.sh
 
 ########################################################################
 # Housekeeping
