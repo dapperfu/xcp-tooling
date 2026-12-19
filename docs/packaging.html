@@ -43,7 +43,8 @@
     <tr><td><code>/opt/e200-tooling/bin/xcp-client</code></td><td><a href="xcp-client.html">desktop client</a></td></tr>
     <tr><td><code>/opt/e200-tooling/bin/xcp_demo_c</code></td><td><a href="demo-server-c.html">C demo server</a></td></tr>
     <tr><td><code>/opt/e200-tooling/bin/xcp-demo-rust</code></td><td><a href="demo-server-rs.html">Rust demo server</a></td></tr>
-    <tr><td><code>/opt/e200-tooling/share/examples/server-c/</code>, <code>…/server-rust/</code></td><td>Each demo's <code>demo.a2l</code> and <code>client.toml</code></td></tr>
+    <tr><td><code>/opt/e200-tooling/share/a2l/</code></td><td><code>xcp_demo_c.a2l</code> and <code>xcp-demo-rust.a2l</code>, the A2L of each demo server</td></tr>
+    <tr><td><code>/opt/e200-tooling/share/examples/server-c/</code>, <code>…/server-rust/</code></td><td>Each demo's <code>client.toml</code>, pointed at its A2L in <code>share/a2l</code></td></tr>
     <tr><td><code>/usr/bin/…</code></td><td>Links to all four programs, so they are on the default <code>PATH</code></td></tr>
     <tr><td><code>/etc/profile.d/e200-tooling.sh</code></td><td>Prepends <code>/opt/e200-tooling/bin</code> to <code>PATH</code> for login shells</td></tr>
   </table>

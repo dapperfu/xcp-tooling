@@ -3,8 +3,9 @@
 # the two demo servers (xcp_demo_c and xcp-demo-rust).
 #
 # The tools are the release binaries from client/target/release, the demo
-# servers those of server-c/build and server-rust/target/release; each demo's
-# demo.a2l and client.toml go to ${DEB_PREFIX}/share/examples/<demo>. All are
+# servers those of server-c/build and server-rust/target/release. Each demo's
+# A2L goes to ${DEB_PREFIX}/share/a2l/<program>.a2l and its client.toml, pointed
+# at that A2L, to ${DEB_PREFIX}/share/examples/<demo>. All are
 # installed under ${DEB_PREFIX} (default /opt/e200-tooling). /usr/bin links
 # each command onto the default PATH, and /etc/profile.d/e200-tooling.sh
 # prepends ${DEB_PREFIX}/bin for login shells.
@@ -81,16 +82,26 @@ for src in "$client/target/release/xcp-a2l" "$client/target/release/xcp-client" 
     fi
 done
 
-for demo in "$demo_c" "$demo_rust"; do
+mkdir -p "$stage$prefix/share/a2l"
+for pair in "$demo_c:xcp_demo_c" "$demo_rust:xcp-demo-rust"; do
+    demo=${pair%:*}
+    bin=${pair##*:}
     name=$(basename "$demo")
-    mkdir -p "$stage$prefix/share/examples/$name"
     for f in demo.a2l client.toml; do
         if [ ! -f "$demo/$f" ]; then
             echo "$pkg: missing $demo/$f" >&2
             exit 1
         fi
-        install -m 0644 "$demo/$f" "$stage$prefix/share/examples/$name/$f"
     done
+    install -m 0644 "$demo/demo.a2l" "$stage$prefix/share/a2l/$bin.a2l"
+    mkdir -p "$stage$prefix/share/examples/$name"
+    sed "s|^a2l *= *\"demo.a2l\"|a2l       = \"$prefix/share/a2l/$bin.a2l\"|" \
+        "$demo/client.toml" > "$stage$prefix/share/examples/$name/client.toml"
+    chmod 0644 "$stage$prefix/share/examples/$name/client.toml"
+    grep -F "\"$prefix/share/a2l/$bin.a2l\"" "$stage$prefix/share/examples/$name/client.toml" >/dev/null || {
+        echo "$pkg: could not point $name/client.toml at $bin.a2l" >&2
+        exit 1
+    }
 done
 
 sed "s|@PREFIX@|$prefix|g" > "$stage/etc/profile.d/e200-tooling.sh" <<'EOF'
@@ -188,8 +199,8 @@ Description: Host tools for XCP measurement and calibration
  xcp-a2l writes an A2L file from a firmware ELF, linker map and nm listing.
  xcp-client plots measurements and edits calibrations.
  xcp_demo_c and xcp-demo-rust are demo ECUs (three waves, two counters) on
- SocketCAN and TCP/UDP port 5555; their A2L and client sessions are in
- $prefix/share/examples.
+ SocketCAN and TCP/UDP port 5555; their A2L files are in
+ $prefix/share/a2l and their client sessions in $prefix/share/examples.
  .
  The programs are installed under $prefix. Login shells prepend
  $prefix/bin to PATH. /usr/bin links each program, so the commands are on
@@ -215,8 +226,10 @@ for bin in xcp_demo_c xcp-demo-rust; do
     require_in_package ".$prefix/bin/$bin"
     require_in_package "./usr/bin/$bin -> $prefix/bin/$bin"
 done
+for bin in xcp_demo_c xcp-demo-rust; do
+    require_in_package ".$prefix/share/a2l/$bin.a2l"
+done
 for name in server-c server-rust; do
-    require_in_package ".$prefix/share/examples/$name/demo.a2l"
     require_in_package ".$prefix/share/examples/$name/client.toml"
 done
 require_in_package "./etc/profile.d/e200-tooling.sh"

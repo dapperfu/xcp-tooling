@@ -57,8 +57,8 @@ lists them. It needs CMake and a C compiler for the server (Linux) and Rust
 
 `make deb` writes `build/deb/e200-tooling_<version>_<arch>.deb`. It packages
 the PC programs `xcp-a2l` and `xcp-client` and the demo servers `xcp_demo_c`
-and `xcp-demo-rust`, with each demo's `demo.a2l` and `client.toml` in
-`/opt/e200-tooling/share/examples/<demo>`. Installing that package puts the
+and `xcp-demo-rust`. Their A2L files are `/opt/e200-tooling/share/a2l/<program>.a2l`
+and their client sessions `/opt/e200-tooling/share/examples/<demo>/client.toml`. Installing that package puts the
 programs in `/opt/e200-tooling/bin`, links them from `/usr/bin` so they are on
 the default `PATH`, and adds `/opt/e200-tooling/bin` to `PATH` for login shells:
 
