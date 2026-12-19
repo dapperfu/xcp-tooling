@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xcp-proto · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-pc">On the PC</span>
+  <h1>xcp-proto</h1>
+  <p>The Rust XCP master library: transports, commands, DAQ planning and decoding, and a mock server for tests.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html" class="here">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p><code>xcp-proto</code> is the protocol engine under <code>xcp-client</code>. It speaks XCP as the
+  master: it connects, reads and writes memory, sets up DAQ lists and turns the incoming data packets
+  back into timestamped values. Its packets are those of <code>xcp-wire</code>, the same crate the Rust
+  server uses, so client and server cannot drift apart.</p>
+</section>
+
+<section>
+  <h2>Modules</h2>
+  <div class="grid">
+    <div class="card"><h3><code>transport</code></h3><p>TCP, UDP, serial and CAN transports and their framing, behind one <code>Transport</code> trait.</p></div>
+    <div class="card"><h3><code>socketcan</code></h3><p>Linux SocketCAN, for <code>vcan0</code> or a real CAN adapter.</p></div>
+    <div class="card"><h3><code>master</code></h3><p><code>XcpMaster</code>: the command layer: CONNECT, GET_STATUS, GET_ID, SET_MTA, UPLOAD, DOWNLOAD, and the DAQ commands.</p></div>
+    <div class="card"><h3><code>daq</code></h3><p><code>DaqPlan</code> packs signals into DAQ lists and ODTs; <code>DaqDecoder</code> turns the DTO stream into <code>DaqSample</code>s.</p></div>
+    <div class="card"><h3><code>mock</code></h3><p>An in-process XCP server for tests and the client's built-in simulator, so no hardware is needed.</p></div>
+    <div class="card"><h3><code>wire</code></h3><p>Re-export of <code>xcp-wire</code>, the shared packet definitions.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>A short tour</h2>
+<pre><code>use std::time::Duration;
+use xcp_proto::{TcpTransport, XcpMaster};
+
+let transport = TcpTransport::connect("127.0.0.1:5555", Duration::from_secs(1))?; // or UDP, serial, SocketCAN
+let mut m = XcpMaster::new(Box::new(transport));
+
+let info = m.connect()?;                     // CTO/DTO sizes, byte order, DAQ and CAL support
+let raw  = m.read_memory(addr, 0, 4)?;       // SHORT_UPLOAD / UPLOAD in chunks
+m.write_memory(addr, 0, &1.5f32.to_le_bytes())?;   // calibrate
+
+let daq = m.get_daq_info()?;                 // build a DaqPlan, start it, then
+// m.poll(timeout) and m.pop_dto() feed a DaqDecoder
+m.disconnect()?;</code></pre>
+  <p><code>UdpTransport::connect(addr)</code>, <code>SerialTransport::open(port, baud, framing)</code> and <code>SocketCan</code> slot in the same way.</p>
+</section>
+
+<section>
+  <h2>What it covers</h2>
+  <table>
+    <tr><th>Area</th><th>Supported</th></tr>
+    <tr><td>Session</td><td>CONNECT, DISCONNECT, GET_STATUS, SYNCH, GET_ID</td></tr>
+    <tr><td>Memory</td><td>SET_MTA, UPLOAD, DOWNLOAD, chunked to the server's packet sizes</td></tr>
+    <tr><td>DAQ</td><td>GET_DAQ_INFO, event info, dynamic FREE/ALLOC_DAQ, ALLOC_ODT, entries, start/stop, timestamps</td></tr>
+    <tr><td>Not included</td><td>STIM, flash programming (PGM), seed and key</td></tr>
+  </table>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
