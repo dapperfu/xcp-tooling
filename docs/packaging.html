@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>make deb · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-doc">Packaging</span>
+  <h1>make deb</h1>
+  <p>One .deb with the PC tools and both demo servers.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html" class="here">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p><code>make deb</code> runs <code>packaging/deb.sh</code> and writes
+  <code>build/deb/e200-tooling_&lt;version&gt;_&lt;arch&gt;.deb</code>: the PC tools and the two demo
+  servers, ready to install on any Debian or Ubuntu machine.</p>
+</section>
+
+<section>
+  <h2>What is inside</h2>
+  <table>
+    <tr><th>Path</th><th>Contents</th></tr>
+    <tr><td><code>/opt/e200-tooling/bin/xcp-a2l</code></td><td><a href="xcp-a2l.html">A2L writer</a></td></tr>
+    <tr><td><code>/opt/e200-tooling/bin/xcp-client</code></td><td><a href="xcp-client.html">desktop client</a></td></tr>
+    <tr><td><code>/opt/e200-tooling/bin/xcp_demo_c</code></td><td><a href="demo-server-c.html">C demo server</a></td></tr>
+    <tr><td><code>/opt/e200-tooling/bin/xcp-demo-rust</code></td><td><a href="demo-server-rs.html">Rust demo server</a></td></tr>
+    <tr><td><code>/opt/e200-tooling/share/examples/server-c/</code>, <code>…/server-rust/</code></td><td>Each demo's <code>demo.a2l</code> and <code>client.toml</code></td></tr>
+    <tr><td><code>/usr/bin/…</code></td><td>Links to all four programs, so they are on the default <code>PATH</code></td></tr>
+    <tr><td><code>/etc/profile.d/e200-tooling.sh</code></td><td>Prepends <code>/opt/e200-tooling/bin</code> to <code>PATH</code> for login shells</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Build and install</h2>
+<pre><code>make deb
+sudo apt install ./build/deb/e200-tooling_*_*.deb</code></pre>
+  <p><code>apt</code> also pulls in the desktop libraries <code>xcp-client</code> loads. <code>DEB_PREFIX</code>
+  changes the install prefix.</p>
+</section>
+
+<section>
+  <h2>Try the demos after installing</h2>
+<pre><code>sudo ip link add dev vcan0 type vcan; sudo ip link set up vcan0
+xcp-demo-rust vcan0 &amp;
+xcp-client --config /opt/e200-tooling/share/examples/server-rust/client.toml</code></pre>
+  <p>The C demo works the same way with <code>xcp_demo_c</code> and <code>…/server-c/client.toml</code>.
+  Both also listen on TCP and UDP port 5555.</p>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
