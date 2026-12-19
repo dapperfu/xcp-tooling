@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>server-reference/rust · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-ecu">In the firmware</span>
+  <h1>server-reference/rust</h1>
+  <p>The same XCP server in no_std Rust, with #[measurement] and #[calibration] attributes.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html" class="here">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p>The same XCP server as the <a href="server-reference-c.html">C core</a>, in Rust: <code>no_std</code>,
+  no heap, no RTOS required. It sends the same responses and DAQ packets as the C core, and a test
+  compares the two on random command streams.</p>
+</section>
+
+<section>
+  <h2>Crates</h2>
+  <div class="grid">
+    <div class="card"><h3><code>xcp-wire</code></h3><p>The packets: <code>Command</code> and <code>Response</code> with <code>parse</code> and <code>encode</code> in either byte order. Shared with <a href="xcp-proto.html">xcp-proto</a>, the PC side.</p></div>
+    <div class="card"><h3><code>xcp-server</code></h3><p>The server. The core does no I/O; transports are cargo features.</p></div>
+    <div class="card"><h3><code>xcp-server-macros</code></h3><p><code>#[measurement]</code> and <code>#[calibration]</code>, re-exported by <code>xcp-server</code>.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Use</h2>
+<pre><code>use xcp_server::{Config, Event, NoClock, Server, Unit, Unrestricted, calibration, measurement};
+
+static EV_10MS: Event = Event::new(c"10ms", 10, Unit::Ms1);
+static EVENTS: [&amp;Event; 1] = [&amp;EV_10MS];
+
+#[measurement(event = EV_10MS)]
+static counter: u32 = 0;              // a value to watch
+#[calibration]
+static gain: f32 = 1.0;               // a value to tune
+
+// CTO 8, DTO 8, and a DAQ pool of 4 lists, 16 ODTs and 64 entries.
+let mut xcp: Server&lt;_, _, 8, 8, 4, 16, 64&gt; =
+    Server::new(Config::new("my_ecu").events(&amp;EVENTS), unsafe { Unrestricted::new() }, NoClock);</code></pre>
+  <p>Packet sizes and the DAQ pool are const generics, so the memory is fixed at compile time.</p>
+</section>
+
+<section>
+  <h2>Cargo features</h2>
+  <table>
+    <tr><th>Feature</th><th>Gives</th></tr>
+    <tr><td><code>macros</code> (default)</td><td><code>#[measurement]</code> and <code>#[calibration]</code></td></tr>
+    <tr><td><code>embedded-can</code></td><td>XCP on CAN with an <code>embedded-can</code> driver</td></tr>
+    <tr><td><code>embedded-io</code></td><td>XCP on SxI with an <code>embedded-io</code> reader and writer</td></tr>
+    <tr><td><code>critical-section</code></td><td><code>Shared&lt;T&gt;</code>: one server used from the main loop and from interrupts</td></tr>
+    <tr><td><code>std</code></td><td>Hosts: TCP and UDP, Linux SocketCAN, a monotonic clock, the task service</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Examples and tests</h2>
+<pre><code>make server-rust        # build into server-reference/rust/target/release
+make test-server-rust   # against the C core, its transports, its demo ECU
+make demo-rust          # posix_demo on TCP and UDP port 5555
+make demo-signals       # signals_can on vcan0</code></pre>
+  <p>The full demo built on it is <a href="demo-server-rs.html">demo-server-rs</a>.</p>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
