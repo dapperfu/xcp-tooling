@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>demo-server-rs · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-demo">Demo</span>
+  <h1>demo-server-rs</h1>
+  <p>A demo ECU on the Rust reference server: three waves and two counters, served over CAN and Ethernet at once.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html" class="here">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p>The Rust demo server (<code>server-rust/</code>, binary <code>xcp-demo-rust</code>) is a stand-in for
+  real firmware, built on the <code>no_std</code> crate <code>xcp-server</code>. It matches
+  <code>server-c</code> signal for signal, so the same client session works against either one.</p>
+</section>
+
+<section>
+  <h2>Transports, both at once</h2>
+  <div class="grid">
+    <div class="card"><h3>XCP on CAN</h3><p>Linux SocketCAN, default <code>vcan0</code>. Commands on id <code>0x7E0</code>, responses on <code>0x7E1</code>.</p></div>
+    <div class="card"><h3>XCP on Ethernet</h3><p>TCP and UDP on <code>0.0.0.0:5555</code>.</p></div>
+    <div class="card"><h3>One master at a time</h3><p>A CONNECT on either transport takes the session over.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Signals</h2>
+  <table>
+    <tr><th>Kind</th><th>Name</th><th>Notes</th></tr>
+    <tr><td>Measurement (10 ms)</td><td><code>sig_sine</code>, <code>sig_square</code>, <code>sig_sawtooth</code></td><td><code>amplitude · wave(frequency · t − phase / 360)</code></td></tr>
+    <tr><td>Measurement (10 ms)</td><td><code>counter_u8_value</code>, <code>counter_u16_value</code></td><td>Mirrors of the counters, for DAQ</td></tr>
+    <tr><td>Calibration</td><td><code>&lt;wave&gt;_amplitude</code></td><td>Peak, default 1</td></tr>
+    <tr><td>Calibration</td><td><code>&lt;wave&gt;_frequency</code></td><td>Hz, default 1</td></tr>
+    <tr><td>Calibration</td><td><code>&lt;wave&gt;_phase</code></td><td>Lag in degrees, default 0</td></tr>
+    <tr><td>Calibration</td><td><code>counter_u8</code>, <code>counter_u16</code></td><td>+1 every 0.5 s and 0.05 s, wrap; write any start value</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>How the signals are declared</h2>
+<pre><code>static EV_10MS: Event = Event::new(c"10ms", 10, Unit::Ms1);
+
+/// Sine wave.
+#[measurement(event = EV_10MS)]
+static sig_sine: f32 = 0.0;
+
+/// Sine frequency in Hz.
+#[calibration]
+static sine_frequency: f32 = 1.0;</code></pre>
+  <p>The attributes record each variable in the <code>xcp_symbols</code> section; the release build keeps
+  DWARF (<code>debug = true</code>) so <a href="xcp-a2l.html">xcp-a2l</a> writes <code>server-rust/demo.a2l</code>.</p>
+</section>
+
+<section>
+  <h2>Run it</h2>
+<pre><code>make run-demo-rust     # bring up vcan0, build, write demo.a2l, run
+make run-client-rust   # second terminal: xcp-client with server-rust/client.toml</code></pre>
+  <p>From the <code>.deb</code>: <code>xcp-demo-rust vcan0</code>, then
+  <code>xcp-client --config /opt/e200-tooling/share/examples/server-rust/client.toml</code>.</p>
+  <figure>
+    <img src="img/xcp-client-server-rust.png" alt="xcp-client Measure tab plotting the three waves from xcp-demo-rust">
+    <figcaption>xcp-client on the Measure tab, 5 s of sine, square and sawtooth from <code>xcp-demo-rust</code>.</figcaption>
+  </figure>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
