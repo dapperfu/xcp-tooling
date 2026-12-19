@@ -77,6 +77,9 @@
   .t-demo { background: #ffe8c7; color: #b45309; }
   .t-doc { background: #ffe0e0; color: #b91c1c; }
   .card p { margin: 0; color: var(--muted); }
+  .card h3 a { color: var(--ink); text-decoration: none; }
+  .card h3 a::after { content: " →"; color: var(--sky); }
+  .card:hover { border-color: var(--sun); }
   .facts { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 20px 0; }
   .fact { border-radius: 14px; padding: 14px 16px; background: #fff; border: 1px solid var(--line); }
   .fact b { display: block; font-size: 0.8rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
@@ -168,48 +171,48 @@ void loop()  { XCP_POLL(); XCP_EVENT("10ms"); }</code></pre>
   <div class="grid">
     <div class="card">
       <span class="tag t-ecu">In the firmware</span>
-      <h3>server-reference/c</h3>
+      <h3><a href="server-reference-c.html">server-reference/c</a></h3>
       <p>The XCP server in portable C99: no heap, no OS. Ports for Arduino (serial, UDP), ESP32 (TCP), FreeRTOS, bare metal, POSIX and Linux SocketCAN. Packaged as an Arduino and PlatformIO library, with host tests.</p>
     </div>
     <div class="card">
       <span class="tag t-ecu">In the firmware</span>
-      <h3>server-reference/rust</h3>
+      <h3><a href="server-reference-rust.html">server-reference/rust</a></h3>
       <p>The same server in <code>no_std</code> Rust with no heap: crates <code>xcp-server</code>, <code>xcp-wire</code> and <code>xcp-server-macros</code>, with <code>#[measurement]</code> and <code>#[calibration]</code> attributes. Tested against the C core.</p>
     </div>
     <div class="card">
       <span class="tag t-doc">Contract</span>
-      <h3>CONTRACT.md</h3>
+      <h3><a href="contract.html">CONTRACT.md</a></h3>
       <p>The wire contract both sides agree on: framing per transport, commands and answers, DAQ packet layout and the annotation macros.</p>
     </div>
     <div class="card">
       <span class="tag t-pc">On the PC</span>
-      <h3>xcp-client</h3>
+      <h3><a href="xcp-client.html">xcp-client</a></h3>
       <p>The desktop app (egui): connect over TCP, UDP, serial or SocketCAN, plot measurements, edit calibrations, set up DAQ, record to MDF 4, and read the command log. Can also run headless from a session file.</p>
     </div>
     <div class="card">
       <span class="tag t-pc">On the PC</span>
-      <h3>xcp-a2l</h3>
+      <h3><a href="xcp-a2l.html">xcp-a2l</a></h3>
       <p>Writes the A2L of a firmware build from its ELF (DWARF types and the <code>xcp_symbols</code> section), linker map and <code>nm</code> listing. Runs after each link in PlatformIO.</p>
     </div>
     <div class="card">
       <span class="tag t-pc">On the PC</span>
-      <h3>xcp-proto</h3>
+      <h3><a href="xcp-proto.html">xcp-proto</a></h3>
       <p>The Rust XCP master library under the client: transports, commands, DAQ decoding and a mock server for tests.</p>
     </div>
     <div class="card">
       <span class="tag t-demo">Demo</span>
-      <h3>server-c</h3>
+      <h3><a href="demo-server-c.html">server-c</a></h3>
       <p>A demo ECU on the C core, serving XCP on CAN (<code>vcan0</code>, ids 0x7E0/0x7E1) and on TCP/UDP port 5555 at once.</p>
     </div>
     <div class="card">
       <span class="tag t-demo">Demo</span>
-      <h3>server-rust</h3>
+      <h3><a href="demo-server-rs.html">server-rust</a></h3>
       <p>The same demo ECU on the Rust core, with the same signals and calibrations, so the two can be swapped under the same client.</p>
     </div>
     <div class="card">
       <span class="tag t-doc">Packaging</span>
-      <h3>make deb</h3>
-      <p>Packs <code>xcp-a2l</code> and <code>xcp-client</code> into a <code>.deb</code> under <code>/opt/e200-tooling</code>, with both on <code>PATH</code>.</p>
+      <h3><a href="packaging.html">make deb</a></h3>
+      <p>Packs <code>xcp-a2l</code>, <code>xcp-client</code> and both demo servers into a <code>.deb</code> under <code>/opt/e200-tooling</code>, with both on <code>PATH</code>.</p>
     </div>
   </div>
 
