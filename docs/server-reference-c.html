@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>server-reference/c · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-ecu">In the firmware</span>
+  <h1>server-reference/c</h1>
+  <p>The XCP server in portable C99 for your firmware: no heap, no OS, ports from Arduino to Linux.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html" class="here">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p>The XCP server (slave) to build into firmware, in portable C99. No heap, no OS required, and a
+  small footprint: an AVR build defaults to CTO 16 / DTO 32 bytes and 2 DAQ lists. It is laid out as an
+  Arduino and PlatformIO library (<code>library.properties</code>, <code>library.json</code>).</p>
+</section>
+
+<section>
+  <h2>Two lines to measure and tune</h2>
+<pre><code>#include &lt;xcp.h&gt;
+
+static uint32_t XCP_MEAS(counter, "10ms");   /* a value to watch */
+static float    XCP_CAL(gain);               /* a value to tune */
+
+void setup() { XCP_BEGIN(Serial); }
+void loop()  { XCP_POLL(); XCP_EVENT("10ms"); }</code></pre>
+  <p><code>XCP_MEAS</code> and <code>XCP_CAL</code> declare the variable and a record in the linker section
+  <code>xcp_symbols</code>. <code>xcp_init</code> binds measurements to event channels by name, and
+  <code>XCP_EVENT</code> samples the DAQ lists bound to that event. The records are what
+  <a href="xcp-a2l.html">xcp-a2l</a> reads to write the A2L.</p>
+</section>
+
+<section>
+  <h2>Ports</h2>
+  <table>
+    <tr><th>Target</th><th>Transport</th><th>Start with</th></tr>
+    <tr><td>Arduino</td><td>Serial (SxI), UDP (ESP8266)</td><td><code>XCP_BEGIN(Serial)</code>, <code>XCP_POLL()</code></td></tr>
+    <tr><td>ESP32</td><td>TCP</td><td><code>examples/ESP32Tcp</code></td></tr>
+    <tr><td>FreeRTOS</td><td>any byte stream</td><td><code>XCP_BEGIN_RTOS(io, stack, priority)</code> starts a service task</td></tr>
+    <tr><td>Bare metal</td><td>your driver</td><td><code>examples/baremetal</code></td></tr>
+    <tr><td>POSIX</td><td>TCP and UDP</td><td><code>XCP_BEGIN_TCP(port)</code>, <code>XCP_POLL()</code></td></tr>
+    <tr><td>Linux SocketCAN</td><td>CAN, ids 0x7E0 / 0x7E1</td><td><code>xcp_socketcan_init(ifname, cmd_id, res_id)</code></td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Files</h2>
+  <div class="grid">
+    <div class="card"><h3><code>xcp_core.c</code></h3><p>The protocol: commands, memory access, calibration page, dynamic DAQ with timestamps.</p></div>
+    <div class="card"><h3><code>xcp_config.h</code></h3><p>Sizes and switches: <code>XCP_MAX_CTO</code>, <code>XCP_MAX_DAQ</code>, timestamps, locking, address mapping, access hooks.</p></div>
+    <div class="card"><h3><code>xcp_symbols.c</code></h3><p>Walks the <code>xcp_symbols</code> section and binds events.</p></div>
+    <div class="card"><h3>Ports</h3><p><code>xcp_arduino.cpp</code>, <code>xcp_freertos.c</code>, <code>xcp_posix.c</code>, <code>xcp_socketcan.c</code>.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Build and test</h2>
+<pre><code>make server        # CMake build into server-reference/c/build, with tests and xcp_demo
+make test-server   # ctest, and the Rust master against the demo ECU
+make demo          # xcp_demo on TCP and UDP port 5555</code></pre>
+  <p>The wire behaviour is written down in the <a href="contract.html">contract</a>. The
+  <a href="server-reference-rust.html">Rust server</a> is tested against this core.</p>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
