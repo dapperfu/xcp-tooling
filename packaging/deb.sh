@@ -1,7 +1,10 @@
 #!/bin/sh
-# Build an installable .deb of the host tools (xcp-a2l and xcp-client).
+# Build an installable .deb of the host tools (xcp-a2l and xcp-client) and
+# the two demo servers (xcp_demo_c and xcp-demo-rust).
 #
-# The programs are the release binaries from client/target/release. They are
+# The tools are the release binaries from client/target/release, the demo
+# servers those of server-c/build and server-rust/target/release; each demo's
+# demo.a2l and client.toml go to ${DEB_PREFIX}/share/examples/<demo>. All are
 # installed under ${DEB_PREFIX} (default /opt/e200-tooling). /usr/bin links
 # each command onto the default PATH, and /etc/profile.d/e200-tooling.sh
 # prepends ${DEB_PREFIX}/bin for login shells.
@@ -13,6 +16,8 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 prefix=${DEB_PREFIX:-/opt/e200-tooling}
 dest=${DEB_DEST:-$root/build/deb}
 client=${CLIENT_DIR:-$root/client}
+demo_c=${DEMO_C_DIR:-$root/server-c}
+demo_rust=${DEMO_RUST_DIR:-$root/server-rust}
 
 pkg=e200-tooling
 maintainer='dapperfu <dapperfu@users.noreply.github.com>'
@@ -63,22 +68,35 @@ mkdir -p "$stage/DEBIAN" \
     "$stage/etc/profile.d" \
     "$stage/usr/share/doc/$pkg"
 
-for bin in xcp-a2l xcp-client; do
-    src=$client/target/release/$bin
+for src in "$client/target/release/xcp-a2l" "$client/target/release/xcp-client" \
+    "$demo_c/build/xcp_demo_c" "$demo_rust/target/release/xcp-demo-rust"; do
+    bin=$(basename "$src")
     if [ -x "$src" ]; then
         install -m 0755 "$src" "$stage$prefix/bin/$bin"
         strip --strip-unneeded "$stage$prefix/bin/$bin"
         ln -s "$prefix/bin/$bin" "$stage/usr/bin/$bin"
     else
-        echo "$pkg: missing $src (build the client tools first)" >&2
+        echo "$pkg: missing $src (run make client demo-c demo-rust-server first)" >&2
         exit 1
     fi
+done
+
+for demo in "$demo_c" "$demo_rust"; do
+    name=$(basename "$demo")
+    mkdir -p "$stage$prefix/share/examples/$name"
+    for f in demo.a2l client.toml; do
+        if [ ! -f "$demo/$f" ]; then
+            echo "$pkg: missing $demo/$f" >&2
+            exit 1
+        fi
+        install -m 0644 "$demo/$f" "$stage$prefix/share/examples/$name/$f"
+    done
 done
 
 sed "s|@PREFIX@|$prefix|g" > "$stage/etc/profile.d/e200-tooling.sh" <<'EOF'
 # Host tools from the e200-tooling package.
 # Login shells source this file and prepend @PREFIX@/bin to PATH.
-# /usr/bin also links xcp-a2l and xcp-client, so those commands are on the
+# /usr/bin also links xcp-a2l, xcp-client and the demo servers, so those commands are on the
 # default PATH for programs that do not source /etc/profile.
 if [ -d @PREFIX@/bin ]; then
     case ":${PATH}:" in
@@ -92,7 +110,7 @@ chmod 0644 "$stage/etc/profile.d/e200-tooling.sh"
 sh -n "$stage/etc/profile.d/e200-tooling.sh"
 
 {
-    echo "xcp-tooling host tools (xcp-a2l, xcp-client)."
+    echo "xcp-tooling host tools (xcp-a2l, xcp-client) and demo servers."
     echo "Upstream: https://github.com/dapperfu/xcp-tooling"
     echo
     cat "$root/LICENSE"
@@ -103,7 +121,8 @@ changelog=$dest/changelog
 cat > "$changelog" <<EOF
 $pkg ($version) unstable; urgency=medium
 
-  * Package the host tools xcp-a2l and xcp-client under $prefix.
+  * Package xcp-a2l, xcp-client and the demo servers xcp_demo_c and
+    xcp-demo-rust under $prefix.
 
  -- $maintainer  $(date -R)
 EOF
@@ -128,7 +147,9 @@ EOF
     cd "$depdir"
     dpkg-shlibdeps -O \
         "$stage$prefix/bin/xcp-a2l" \
-        "$stage$prefix/bin/xcp-client"
+        "$stage$prefix/bin/xcp-client" \
+        "$stage$prefix/bin/xcp_demo_c" \
+        "$stage$prefix/bin/xcp-demo-rust"
 ) > "$depdir/substvars"
 depends=$(sed -n 's/^shlibs:Depends=//p' "$depdir/substvars")
 rm -rf "$depdir"
@@ -166,10 +187,13 @@ Homepage: https://github.com/dapperfu/xcp-tooling
 Description: Host tools for XCP measurement and calibration
  xcp-a2l writes an A2L file from a firmware ELF, linker map and nm listing.
  xcp-client plots measurements and edits calibrations.
+ xcp_demo_c and xcp-demo-rust are demo ECUs (three waves, two counters) on
+ SocketCAN and TCP/UDP port 5555; their A2L and client sessions are in
+ $prefix/share/examples.
  .
  The programs are installed under $prefix. Login shells prepend
- $prefix/bin to PATH. /usr/bin/xcp-a2l and /usr/bin/xcp-client link to
- those binaries, so the commands are on the default PATH.
+ $prefix/bin to PATH. /usr/bin links each program, so the commands are on
+ the default PATH.
 EOF
 chmod 0644 "$stage/DEBIAN/control"
 
@@ -187,6 +211,14 @@ require_in_package ".$prefix/bin/xcp-a2l"
 require_in_package ".$prefix/bin/xcp-client"
 require_in_package "./usr/bin/xcp-a2l -> $prefix/bin/xcp-a2l"
 require_in_package "./usr/bin/xcp-client -> $prefix/bin/xcp-client"
+for bin in xcp_demo_c xcp-demo-rust; do
+    require_in_package ".$prefix/bin/$bin"
+    require_in_package "./usr/bin/$bin -> $prefix/bin/$bin"
+done
+for name in server-c server-rust; do
+    require_in_package ".$prefix/share/examples/$name/demo.a2l"
+    require_in_package ".$prefix/share/examples/$name/client.toml"
+done
 require_in_package "./etc/profile.d/e200-tooling.sh"
 
 dpkg-deb -x "$out" "$extract"

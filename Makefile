@@ -146,8 +146,8 @@ install: ## Install xcp-a2l and xcp-client into PREFIX/bin
 	$(CARGO) install --locked --root $(PREFIX) --path $(CLIENT_DIR)/xcp-a2l
 	$(CARGO) install --locked --root $(PREFIX) --path $(CLIENT_DIR)/xcp-client
 
-deb: client ## Build a .deb of xcp-a2l and xcp-client for /opt/e200-tooling
-	DEB_PREFIX='$(DEB_PREFIX)' DEB_DEST='$(abspath $(DEB_DEST))' CLIENT_DIR='$(abspath $(CLIENT_DIR))' packaging/deb.sh
+deb: client demo-c demo-rust-server ## Build a .deb of xcp-a2l, xcp-client and the demo servers
+	DEMO_C_DIR='$(abspath $(DEMO_C_DIR))' DEMO_RUST_DIR='$(abspath $(DEMO_R_DIR))' DEB_PREFIX='$(DEB_PREFIX)' DEB_DEST='$(abspath $(DEB_DEST))' CLIENT_DIR='$(abspath $(CLIENT_DIR))' packaging/deb.sh
 
 ########################################################################
 # Housekeeping
