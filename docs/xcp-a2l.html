@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xcp-a2l · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-pc">On the PC</span>
+  <h1>xcp-a2l</h1>
+  <p>Writes the A2L file of a firmware build straight from its ELF, so names, addresses and types are never typed by hand.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html" class="here">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>Why it exists</h2>
+  <p>An XCP client only sees raw memory. The <strong>A2L</strong> file (ASAM MCD-2 MC) tells it what lives
+  where: each measurement and calibration with its address, data type, limits, unit and the events
+  it can be sampled on. Kept by hand, an A2L goes stale with every build. <code>xcp-a2l</code> writes it
+  from the build itself, every time.</p>
+</section>
+
+<section>
+  <h2>What it reads</h2>
+  <div class="grid">
+    <div class="card"><h3>ELF + DWARF</h3><p>Addresses and full types of variables, and the <code>xcp_symbols</code> section that <code>XCP_MEAS</code>, <code>XCP_CAL</code>, <code>#[measurement]</code> and <code>#[calibration]</code> leave behind.</p></div>
+    <div class="card"><h3>Linker map</h3><p>Memory regions, and a cross-check of every address. A map from another build fails the run.</p></div>
+    <div class="card"><h3><code>nm -S</code> listing</h3><p>The same cross-check, for toolchains whose map is awkward to read.</p></div>
+    <div class="card"><h3>An existing A2L</h3><p>Parsed on its own, or merged so hand-written descriptions, conversions and limits survive a rebuild.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Usage</h2>
+<pre><code>xcp-a2l --elf app.elf --map app.map --out app.a2l</code></pre>
+  <table>
+    <tr><th>Option</th><th>Meaning</th></tr>
+    <tr><td><code>--elf &lt;file&gt;</code></td><td>ELF with DWARF debug info to read variables from</td></tr>
+    <tr><td><code>--map &lt;file&gt;</code></td><td>linker map file to cross-check addresses</td></tr>
+    <tr><td><code>--sym &lt;file&gt;</code></td><td><code>nm -S</code> listing to cross-check addresses</td></tr>
+    <tr><td><code>--a2l &lt;file&gt;</code></td><td>existing A2L to parse, or keep descriptions from</td></tr>
+    <tr><td><code>--all</code></td><td>list every variable with debug info, not only the annotated ones</td></tr>
+    <tr><td><code>-q</code>, <code>--quiet</code></td><td>no progress output</td></tr>
+    <tr><td><code>-o</code>, <code>--out &lt;file&gt;</code></td><td>write the A2L here (default: stdout)</td></tr>
+  </table>
+  <p>The demo servers use it after each build, for example
+  <code>xcp-a2l --elf server-rust/target/release/xcp-demo-rust --out server-rust/demo.a2l</code>,
+  which reports <em>5 measurements, 11 characteristics, 1 events</em>.</p>
+</section>
+
+<section>
+  <h2>In a PlatformIO project</h2>
+  <p>The C server library runs <code>xcp-a2l</code> after every link when it is on <code>PATH</code>
+  (<code>server-reference/c/scripts/xcp_pio.py</code>), so the A2L next to the firmware always matches it.
+  The <code>.deb</code> from <code>make deb</code> puts <code>xcp-a2l</code> on <code>PATH</code>.</p>
+</section>
+
+<section>
+  <h2>As a library</h2>
+  <p>The crate also exposes the A2L model the client loads: <code>Module</code> with its
+  <code>Measurement</code>s, <code>Characteristic</code>s, <code>Event</code>s, <code>CompuMethod</code>s and
+  <code>MemorySegment</code>s. <code>xcp-client</code> uses it to read the A2L subset it needs. Source:
+  <code>client/xcp-a2l</code>.</p>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
