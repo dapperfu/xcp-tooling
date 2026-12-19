@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CONTRACT.md · xcp-tooling</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <span class="tag t-doc">Contract</span>
+  <h1>CONTRACT.md</h1>
+  <p>The wire contract between the servers and the PC tools.</p>
+</header>
+
+<nav>
+  <a href="index.html">← Overview</a>
+  <a href="server-reference-c.html">C server</a>
+  <a href="server-reference-rust.html">Rust server</a>
+  <a href="contract.html" class="here">Contract</a>
+  <a href="xcp-client.html">xcp-client</a>
+  <a href="xcp-a2l.html">xcp-a2l</a>
+  <a href="xcp-proto.html">xcp-proto</a>
+  <a href="demo-server-c.html">server-c</a>
+  <a href="demo-server-rs.html">server-rust</a>
+  <a href="packaging.html">make deb</a>
+</nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <p><code>server-reference/c/CONTRACT.md</code> is the agreement between the servers and the PC tools:
+  exactly what goes on the wire, which commands are answered and how, and what the annotation macros
+  leave in the binary. Command and error codes follow the public pyxcp constants, so other XCP masters
+  can talk to these servers too.</p>
+</section>
+
+<section>
+  <h2>Framing per transport</h2>
+  <table>
+    <tr><th>Transport</th><th>Frame</th><th>Notes</th></tr>
+    <tr><td>Ethernet (TCP, UDP)</td><td><code>LEN u16 LE | CTR u16 LE | packet</code></td><td>Default port 5555; CTR counts every frame the server sends</td></tr>
+    <tr><td>SxI (serial)</td><td>same as Ethernet, no checksum</td><td>115200 8N1 in the examples; a partial frame is dropped after 100 ms of silence</td></tr>
+    <tr><td>CAN (SocketCAN)</td><td>one packet per classic CAN frame</td><td>CTO = DTO = 8; command id 0x7E0, response and DAQ 0x7E1, 11-bit</td></tr>
+  </table>
+  <p>Fields inside packets use the server's byte order, which CONNECT reports. Byte address granularity,
+  standard communication model only.</p>
+</section>
+
+<section>
+  <h2>Commands</h2>
+  <div class="grid">
+    <div class="card"><h3>Session</h3><p>CONNECT, DISCONNECT, GET_STATUS, SYNCH, GET_COMM_MODE_INFO, GET_ID</p></div>
+    <div class="card"><h3>Memory</h3><p>SET_MTA, UPLOAD, SHORT_UPLOAD, DOWNLOAD, SHORT_DOWNLOAD, BUILD_CHECKSUM</p></div>
+    <div class="card"><h3>Calibration</h3><p>SET_CAL_PAGE / GET_CAL_PAGE, one segment, one page</p></div>
+    <div class="card"><h3>DAQ</h3><p>FREE/ALLOC_DAQ, ALLOC_ODT, ALLOC_ODT_ENTRY, SET_DAQ_PTR, WRITE_DAQ, list modes, START_STOP, GET_DAQ_CLOCK, processor, resolution and event info</p></div>
+  </div>
+  <p>Not offered: STIM, block transfer, predefined DAQ lists, flash programming (PGM). Seed and key is
+  open: GET_SEED returns length 0. Unknown commands answer <code>ERR_CMD_UNKNOWN</code> (0x20).</p>
+</section>
+
+<section>
+  <h2>DAQ packets</h2>
+<pre><code>DTO = PID u8 | [timestamp u32, first ODT of a list, if mode bit 0x10] | entries</code></pre>
+  <p>Dynamic lists only. PID is the absolute ODT number. Timestamps are 4 bytes at 1 µs per tick
+  (wrapping after about 71 minutes). Prescalers are supported.</p>
+</section>
+
+<section>
+  <h2>Annotations and addresses</h2>
+  <p><code>XCP_MEAS(name, "event")</code> and <code>XCP_CAL(name)</code> each add a record to the
+  <code>xcp_symbols</code> section: name, event, kind, type tag, size and address. The XCP address is
+  the link address from the map or ELF. On AVR the 0x800000 data-space offset is masked off, so map
+  addresses work unchanged. <a href="xcp-a2l.html">xcp-a2l</a> reads the same section.</p>
+</section>
+</main>
+
+<footer>xcp-tooling · MIT licensed · <a href="index.html">back to the overview</a></footer>
+
+</body>
+</html>
